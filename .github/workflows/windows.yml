@@ -55,7 +55,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
           Pop-Location
           Copy-Item extension windows/stage/extension -Recurse
-          Copy-Item windows/Start-CallBridge.cmd,windows/Open-Data.cmd,windows/README.md windows/stage
+          Copy-Item windows/Start-CallBridge.cmd,windows/Open-Data.cmd,windows/README.md,windows/Prepare-Network.ps1 windows/stage
+      - name: Check network preparation script syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/Prepare-Network.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
       - name: Build installer
         shell: pwsh
         run: |
