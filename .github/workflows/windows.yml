@@ -36,13 +36,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force windows/stage/runtime, windows/stage/local-server | Out-Null
           $version = (& node --version).Trim()
-          Invoke-WebRequest "https://nodejs.org/dist/$version/win-x64/node.exe" -OutFile windows/stage/runtime/node.exe
+          $archive = "node-$version-win-x64.zip"
+          Invoke-WebRequest "https://nodejs.org/dist/$version/$archive" -OutFile "windows/$archive"
           Invoke-WebRequest "https://nodejs.org/dist/$version/SHASUMS256.txt" -OutFile windows/node-checksums.txt
-          $entry = Get-Content windows/node-checksums.txt | Where-Object { $_ -match '  win-x64/node.exe$' }
-          if (-not $entry) { throw 'Missing runtime checksum' }
+          $entry = Get-Content windows/node-checksums.txt | Where-Object { $_ -match ("\s+" + [regex]::Escape($archive) + "$") }
+          if (-not $entry) { throw 'Missing runtime archive checksum' }
           $expected = ($entry -split '\s+')[0]
-          if ((Get-FileHash windows/stage/runtime/node.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Runtime checksum mismatch' }
-          Invoke-WebRequest "https://nodejs.org/dist/$version/LICENSE" -OutFile windows/stage/runtime/LICENSE.txt
+          if ((Get-FileHash "windows/$archive" -Algorithm SHA256).Hash -ne $expected) { throw 'Runtime archive checksum mismatch' }
+          Expand-Archive "windows/$archive" -DestinationPath windows/node-dist -Force
+          $runtime = "windows/node-dist/node-$version-win-x64"
+          Copy-Item "$runtime/node.exe" windows/stage/runtime/node.exe
+          Copy-Item "$runtime/LICENSE" windows/stage/runtime/LICENSE.txt
+          if (!(Test-Path windows/stage/runtime/LICENSE.txt)) { throw 'Missing bundled license' }
           Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js -Destination windows/stage/local-server
           Remove-Item windows/stage/local-server/*.test.mjs
           Push-Location windows/stage/local-server
