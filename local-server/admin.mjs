@@ -1,6 +1,6 @@
 import http from 'node:http';
 import QRCode from 'qrcode';
-import {phoneInvite} from './invite.mjs';
+import {phoneInvite,workstationInvite} from './invite.mjs';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
@@ -31,6 +31,11 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  activating=true;try{return send(200,await license.activate(action.code));}finally{activating=false;}
  }
  if(req.url==='/config')return send(200,getConfig());
+ if(req.url==='/workstation-invite'){
+ const s=license.setup();if(!s.secure||s.localOnly||!s.addresses.includes(action.address))throw Error('Выберите защищенный адрес шлюза');
+ const {code,expiresIn}=pairing.issue('workstations',getConfig().workstations.find(d=>d.id===action.id));
+ return send(200,{invite:workstationInvite(action.address,code),expiresIn});
+ }
  if(req.url==='/phone-qr'){
  const s=license.setup();if(!s.secure||s.localOnly)throw Error('Сначала настройте защищенную сеть');
  if(!s.addresses.includes(action.address))throw Error('Выберите локальный адрес шлюза');
