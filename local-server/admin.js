@@ -1,0 +1,17 @@
+const $=id=>document.getElementById(id);const secret=location.hash.slice(1);history.replaceState(null,'',location.pathname);let config;
+async function api(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+secret},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка');return j;}
+const msg=s=>$('message').textContent=s;
+function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
+function button(text,fn){const b=node('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(e=>msg(e.message));return b;}
+async function change(a){config=await api('/change',a);render();msg('Сохранено');}
+function render(){for(const kind of ['phones','workstations']){const root=$(kind);root.replaceChildren();for(const d of config[kind]){const p=node('p');p.append(node('strong',d.name+' — '+(d.enabled===false?'отключено':'активно')),button('Копировать ключ',async()=>{await navigator.clipboard.writeText(d.token);msg('Ключ скопирован');}),button('Переименовать',()=>{const name=prompt('Название',d.name);if(name!==null)return change({op:'rename',kind,id:d.id,name});}),button(d.enabled===false?'Включить':'Отключить',()=>change({op:'toggle',kind,id:d.id})),button('Сменить ключ',()=>{if(confirm('Старый ключ перестанет работать.'))return change({op:'rotate',kind,id:d.id});}),button('Удалить',()=>{if(confirm('Удалить устройство?'))return change({op:'delete',kind,id:d.id});}));root.append(p);}}
+ const t=node('table'),head=node('tr');head.append(node('th','Телефон / место'));for(const w of config.workstations)head.append(node('th',w.name));t.append(head);
+ for(const p of config.phones){const tr=node('tr');tr.append(node('td',p.name));for(const w of config.workstations){const td=node('td'),c=node('input');c.type='checkbox';c.dataset.phone=p.id;c.dataset.workstation=w.id;c.setAttribute('aria-label',p.name+' → '+w.name);c.checked=config.routes.some(r=>r.phone===p.id&&r.workstation===w.id);td.append(c);tr.append(td);}t.append(tr);}$('matrix').replaceChildren(t);
+}
+const bind=(id,fn)=>$(id).onclick=()=>Promise.resolve().then(fn).catch(e=>msg(e.message));
+bind('addPhone',()=>change({op:'add',kind:'phones',name:$('phoneName').value}));
+bind('addSeat',()=>change({op:'add',kind:'workstations',name:$('seatName').value}));
+bind('all',()=>document.querySelectorAll('#matrix input').forEach(c=>c.checked=true));
+bind('save',()=>change({op:'routes',routes:[...document.querySelectorAll('#matrix input:checked')].map(c=>({phone:c.dataset.phone,workstation:c.dataset.workstation}))}));
+bind('reload',async()=>msg('Загружено уникальных номеров: '+(await api('/reload-excel')).count));
+api('/config').then(c=>{config=c;render();}).catch(e=>msg(e.message+' — откройте ссылку из консоли шлюза.'));

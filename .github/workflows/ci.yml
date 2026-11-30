@@ -8,8 +8,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node --test local-server/routing.test.mjs
-      - run: node --check local-server/server.mjs && node --check extension/worker.js && node --check extension/popup.js
+      - run: node --test local-server/*.test.mjs
+      - run: node --check local-server/admin.mjs && node --check local-server/admin.js && node --check local-server/server.mjs && node --check extension/worker.js && node --check extension/popup.js
   android:
     runs-on: ubuntu-latest
     steps:

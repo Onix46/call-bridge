@@ -1,0 +1,31 @@
+import http from 'node:http';
+import {readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
+import {changeConfig} from './admin-config.mjs';
+import {sameToken} from './routing.mjs';
+export function startAdmin(getConfig,applyConfig,reloadExcel){
+ const secret=randomBytes(32).toString('hex');
+ const origin='http://127.0.0.1:8766';
+ const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
+ const js=readFileSync(new URL('./admin.js',import.meta.url),'utf8');
+ const app=http.createServer(async(req,res)=>{
+ const send=(code,data,type='application/json')=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer'});res.end(type==='application/json'?JSON.stringify(data):data);};
+ if(req.headers.host!=='127.0.0.1:8766')return send(403,{});
+ if(req.method==='GET'&&req.url==='/')return send(200,html,'text/html; charset=utf-8');
+ if(req.method==='GET'&&req.url==='/admin.js')return send(200,js,'text/javascript; charset=utf-8');
+ if(req.method!=='POST'||req.headers.origin!==origin||!sameToken(req.headers.authorization?.replace(/^Bearer /,''),secret))return send(403,{error:'Нет доступа'});
+ try{
+ let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
+ const action=JSON.parse(body||'{}');
+ if(req.url==='/config')return send(200,getConfig());
+ if(req.url==='/change'){
+ const next=changeConfig(getConfig(),action);
+ writeFileSync('local-config.json.tmp',JSON.stringify(next,null,2),{mode:0o600});renameSync('local-config.json.tmp','local-config.json');applyConfig(next);return send(200,next);
+ }
+ if(req.url==='/reload-excel')return send(200,{count:await reloadExcel()});
+ return send(404,{});
+ }catch(e){return send(400,{error:String(e.message).slice(0,200)});}
+ });
+ app.listen(8766,'127.0.0.1',()=>console.log('Локальное управление: '+origin+'/#'+secret));
+ return app;
+}
