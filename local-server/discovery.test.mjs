@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {discoveryRecord} from './discovery.mjs';
+test('discovery only advertises private HTTPS addresses, no credentials',()=>{assert.deepEqual(discoveryRecord(true,['https://192.168.1.2:8765','https://192.168.1.2:8765','http://192.168.1.2:8765','https://8.8.8.8:8765','https://u:p@192.168.1.2:8765','https://192.168.1.2:8765/?secret=x']),{service:'call-bridge',version:1,addresses:['https://192.168.1.2:8765']});assert.equal(discoveryRecord(false,[]),null);});

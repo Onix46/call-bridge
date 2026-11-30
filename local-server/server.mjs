@@ -1,3 +1,4 @@
+import {discoveryRecord} from './discovery.mjs';
 import {deviceActivation} from './device-activation.mjs';
 import {readTlsStatus} from './tls-status.mjs';
 import {setupStatus} from './setup.mjs';
@@ -27,6 +28,10 @@ const seen=new Map();
 const pairing=pairingStore();
 const {server,bind,secure}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
+ if(req.method==='GET'&&req.url==='/health'){
+ if(!req.socket.encrypted)return reply(404,{});
+ return reply(200,{service:'call-bridge',version:1});
+ }
  if(req.method==='POST'&&req.url==='/pair'){
  if(!req.socket.encrypted&& !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return reply(403,{});
  try{let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>1024)return reply(413,{});}const p=JSON.parse(raw);const result=pairing.consume(p.code,p.kind,config);return result?reply(200,result):reply(403,{error:'Invalid or expired code'});}catch{return reply(400,{});}
@@ -65,7 +70,7 @@ server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS
 let deviceFlow=null;
 function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
- setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')});const tls=readTlsStatus(process.env.CALL_BRIDGE_TLS_CERT,process.env.CALL_BRIDGE_TLS_KEY,s.addresses);return {...s,addresses:tls.addresses,tls};},
+ setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')});const tls=readTlsStatus(process.env.CALL_BRIDGE_TLS_CERT,process.env.CALL_BRIDGE_TLS_KEY,s.addresses);return {...s,addresses:tls.addresses,tls,discovery:discoveryRecord(secure,tls.addresses)};},
  status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
