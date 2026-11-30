@@ -26,7 +26,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/app"
 cp -R licensing/src licensing/public "$stage/app/"
 cp deploy/reg-host-config.php "$stage/app/config.php"
-find "$stage/app" -type f -name '*.php' -exec "$php" -l {} \;
+while IFS= read -r -d '' f; do "$php" -l "$f"; done < <(find "$stage/app" -type f -name '*.php' -print0)
 "$php" -r 'require $argv[1]; cbHostConfig(); $db=new PDO(getenv("CB_DB_DSN"),getenv("CB_DB_USER"),getenv("CB_DB_PASSWORD")); if($db->query("SELECT DATABASE()")->fetchColumn()!=="u3592131_callbridge"||count($db->query("SHOW TABLES")->fetchAll())!==16)exit(1); $k=base64_decode(getenv("CB_SIGNING_KEY"),true); if(!is_string($k)||strlen($k)!==SODIUM_CRYPTO_SIGN_SECRETKEYBYTES)exit(1); echo "Preflight OK\n";' "$stage/app/config.php"
 # PHP source and config stay outside document root. Public index only delegates.
 # Refuse unexpected public files, including symlinks. No deletion of unknown files.
@@ -36,11 +36,10 @@ while IFS= read -r -d '' item; do
 done < <(find "$site" -mindepth 1 -maxdepth 1 -print0)
 backup=$(mktemp -d "$private/site-backup.XXXXXXXX")
 cp -a "$site/." "$backup/"
-release="$private/app-$sha"
-[[ ! -e "$release" ]]
-mv "$stage/app" "$release"
+release=$(mktemp -d "$private/app-$sha.XXXXXXXX")
+mv "$stage/app/"* "$release/"
 # Apache serves only these three files; no repository, database or credentials are copied.
-printf '%s\n' '<?php' "require '$release/config.php';" 'try { cbHostConfig(); } catch (Throwable $e) { http_response_code(503); exit("Service unavailable"); }' "require '$release/public/index.php';" > "$stage/index.php"
+printf '%s\n' '<?php' 'ini_set("display_errors", "0");' "header('X-Call-Bridge-Release: $sha');" "require '$release/config.php';" 'try { cbHostConfig(); } catch (Throwable $e) { http_response_code(503); exit("Service unavailable"); }' "require '$release/public/index.php';" > "$stage/index.php"
 cat > "$stage/.htaccess" <<'EOF'
 Options -Indexes
 DirectoryIndex index.php
@@ -55,13 +54,16 @@ cp "$release/public/site.css" "$stage/site.css"
 # Roll back only our three managed files on error.
 rollback(){
  for f in index.php site.css .htaccess; do
+  rm -f -- "$site/$f.cb-new"
   if [[ -f "$backup/$f" ]]; then cp -p "$backup/$f" "$site/$f"; else rm -f -- "$site/$f"; fi
  done
 }
 trap 'rollback; rm -rf -- "$stage"' ERR
 for f in site.css index.php .htaccess; do install -m 644 "$stage/$f" "$site/$f.cb-new"; mv -f "$site/$f.cb-new" "$site/$f"; done
 # HTTPS check with verified system trust, no redirects and no secrets.
-curl --fail --silent --show-error --max-time 20 https://xn--80ab3bgmd.xn--p1ai/ > "$stage/response"
+status=$(curl --fail --silent --show-error --max-time 20 -D "$stage/headers" -o "$stage/response" -w '%{http_code}' https://xn--80ab3bgmd.xn--p1ai/)
+[[ "$status" == 200 ]]
+tr -d '\r' < "$stage/headers" | grep -Fix "X-Call-Bridge-Release: $sha"
 grep -q 'Call Bridge' "$stage/response"
 printf '%s\n' "$sha" > "$private/published-sha"
 trap - ERR
