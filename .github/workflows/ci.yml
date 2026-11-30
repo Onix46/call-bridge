@@ -14,6 +14,22 @@ jobs:
         env:
           CALL_BRIDGE_UNSAFE_TEST_ONLY: '1'
       - run: node --check local-server/admin.mjs && node --check local-server/admin.js && node --check local-server/server.mjs && node --check extension/worker.js && node --check extension/popup.js
+  widget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node --test extension/widget.test.mjs
+      - run: |
+          mkdir widget-package
+          cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/icon.png widget-package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-widget
+          path: widget-package/
+          if-no-files-found: error
   android:
     runs-on: ubuntu-latest
     steps:
