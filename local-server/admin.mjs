@@ -18,6 +18,7 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  try{
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
+ if(req.url==='/setup-status')return send(200,license.setup());
  if(req.url==='/license-status')return send(200,license.status());
  if(req.url==='/activate'){
  if(activating)return send(409,{error:'Активация уже выполняется'});
