@@ -36,6 +36,8 @@ foreach($d['accounts'] as $a){
 }
 if($offset>0)$html.='<a href="/owner?offset='.max(0,$offset-50).'">Предыдущие</a> ';
 if(count($d['accounts'])===50)$html.='<a href="/owner?offset='.($offset+50).'">Следующие</a>';
+$html.='</section><section><h2>Последние заказы (до 50)</h2><p>Тестовые суммы не являются выручкой. Несколько событий по одному заказу требуют сверки.</p>';
+foreach($d['orders'] as $o)$html.='<article><strong>'.h($o['email']).'</strong><p>'.h(number_format((int)$o['amount_kopecks']/100,2,',',' ')).' ₽ · '.h($o['mode']).' · '.h($o['status']).' · событий: '.(int)$o['event_count'].'</p><small>'.h($o['id']).'</small></article>';
 $html.='</section><section><h2>Последние операции</h2>';
 foreach($d['audit'] as $a)$html.='<p>'.h($a['created_at']).' · '.h($a['action_name']).' · '.h($a['target_id']??'тариф').'</p>';
 page('Управление сервисом',$html.'</section>');

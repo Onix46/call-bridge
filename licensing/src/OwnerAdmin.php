@@ -33,6 +33,7 @@ final class OwnerAdmin {
   $q=$this->db->prepare('SELECT a.id,a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN subscriptions s ON a.id=s.account_id ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET ?');$q->bindValue(1,$offset,PDO::PARAM_INT);$q->execute();$accounts=$q->fetchAll(PDO::FETCH_ASSOC);
   $tariff=$this->db->query('SELECT monthly_price_kopecks,trial_days,trial_seats FROM tariff_settings WHERE id=1')->fetch(PDO::FETCH_ASSOC);
   $audit=$this->db->query('SELECT action_name,target_id,created_at FROM owner_audit ORDER BY id DESC LIMIT 20')->fetchAll(PDO::FETCH_ASSOC);
-  return compact('stats','accounts','tariff','audit');
+  $orders=$this->db->query("SELECT o.id,a.email,o.seats,o.periods,o.amount_kopecks,o.status,o.mode,o.created_at,(SELECT COUNT(*) FROM billing_events e WHERE e.order_id=o.id) event_count FROM billing_orders o JOIN accounts a ON a.id=o.account_id ORDER BY o.created_at DESC,o.id DESC LIMIT 50")->fetchAll(PDO::FETCH_ASSOC);
+  return compact('stats','accounts','tariff','audit','orders');
  }
 }
