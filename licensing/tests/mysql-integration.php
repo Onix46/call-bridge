@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-foreach(['AuthSecurity','TrialService','ActivationService','LeaseService','BillingService','OwnerAdmin'] as $name)require __DIR__.'/../src/'.$name.'.php';
+foreach(['AuthSecurity','TrialService','ActivationService','LeaseService','BillingService','OwnerAdmin','DeviceActivation'] as $name)require __DIR__.'/../src/'.$name.'.php';
 if(PHP_SAPI!=='cli'||getenv('CB_INTEGRATION_TEST')!=='1')throw new RuntimeException('Isolated test database required');
 $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 if($db->query('SELECT DATABASE()')->fetchColumn()!=='callbridge_ci')throw new RuntimeException('Refusing non-test database');
@@ -34,6 +34,7 @@ $after=sub($db,$a);check($after===[2,$until+2592000],'renewal preserves remainin
 check($billing->confirmTest($order['id'],'evt1','pay1',$order['amount'],'RUB')==='duplicate','duplicate payment ignored');check(sub($db,$a)===$after,'duplicate does not extend subscription');
 check(count($billing->history($b))===0,'other account cannot see orders');
 $upgrade=$billing->create($a,id(),3,0);check($upgrade['amount']>0,'upgrade quote');check($billing->confirmTest($upgrade['id'],'evt2','pay2',$upgrade['amount'],'RUB')==='paid','upgrade confirmed');check(sub($db,$a)===[3,$after[1]],'upgrade preserves expiry');
+$device=new DeviceActivation($db);$verifier=bin2hex(random_bytes(32));$request=$device->begin(hash('sha256',$verifier));check($device->poll($request,$verifier)===null,'device waits for approval');denied(fn()=>$device->poll($request,str_repeat('0',64)),'wrong verifier denied');denied(fn()=>$device->approve($request,$b),'inactive account cannot approve');$device->approve($request,$a);denied(fn()=>$device->approve($request,$a),'duplicate approval denied');$di=$device->poll($request,$verifier);check(is_array($di)&&strlen($di['token'])===64,'device installation issued');denied(fn()=>$device->poll($request,$verifier),'device exchange single use');$expired=$device->begin(hash('sha256',$verifier));$db->prepare('UPDATE device_activation SET expires_at=0 WHERE id=?')->execute([$expired]);denied(fn()=>$device->poll($expired,$verifier),'expired device request denied');
 $owner=new OwnerAdmin($db);denied(fn()=>$owner->dashboard($b),'non-owner denied');
 $db->prepare('INSERT INTO owner_admins(account_id) VALUES(?)')->execute([$b]);$owner->setSubscription($b,$a,0,0);denied(fn()=>$lease->issue($i['token'],$s1),'inactive subscription denied');
 echo "MySQL integration checks completed\n";

@@ -21,3 +21,5 @@ export function saveActivation(settings,path='license-config.json'){
  try{writeFileSync(temp,JSON.stringify(settings,null,2),{mode:0o600,flag:'wx'});renameSync(temp,path);}
  finally{try{unlinkSync(temp);}catch{}}
 }
+
+export function accountUrl(authority){const u=new URL(authority.endpoint);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/v1/lease')throw Error('Некорректный адрес сервиса лицензий');return new URL('/account',u.origin).href;}

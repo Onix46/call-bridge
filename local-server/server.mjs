@@ -1,9 +1,10 @@
+import {deviceActivation} from './device-activation.mjs';
 import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import ExcelJS from 'exceljs';
-import {activate,loadAuthority,saveActivation} from './activation.mjs';
+import {activate,loadAuthority,saveActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
@@ -60,10 +61,15 @@ server.on('upgrade',(req,socket,head)=>{
 });
 server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only')));
 
+let deviceFlow=null;
+function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
  setup:()=>setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')}),
- status:()=>({configured:existsSync('license-authority.json'),activated:!!licensing,development}),
- activate:async code=>{if(licensing)throw Error('Установка уже активирована');const settings=await activate(loadAuthority(),code);const next=createLicenseClient(settings);saveActivation(settings);licensing=next;for(const c of sockets.clients)c.terminate();return {activated:true};}
+ status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
+ deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
+ devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
+ deviceCancel:()=>{deviceFlow=null;return {cancelled:true};},
+ activate:async code=>{if(licensing)throw Error('Установка уже активирована');return installLicense(await activate(loadAuthority(),code));}
 });
 
 setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();

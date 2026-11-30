@@ -3,17 +3,29 @@ declare(strict_types=1);
 require __DIR__.'/../src/LeaseService.php';
 require __DIR__.'/../src/ActivationService.php';
 
+require_once __DIR__.'/../src/DeviceActivation.php';
+require_once __DIR__.'/../src/AuthSecurity.php';
 header('Cache-Control: no-store');
 function reply(int $status,array $body): never {http_response_code($status);echo json_encode($body);exit;}
 if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['error'=>'HTTPS required']);
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
-if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate'],true))reply(404,[]);
+if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate','/v1/device/start','/v1/device/poll'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);
 try {
  $body=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+ if(str_starts_with($path,'/v1/device/')){
+  if(getenv('CB_DEVICE_ACTIVATION_ENABLED')!=='1')reply(404,[]);
+  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  $security=new AuthSecurity($db);$start=$path==='/v1/device/start';
+  if(!$security->allow($start?'device-start':'device-poll',$_SERVER['REMOTE_ADDR']??'unknown',$start?20:240,600))reply(429,[]);
+  $service=new DeviceActivation($db);
+  if($start){if(!is_array($body)||array_keys($body)!==['challenge']||!is_string($body['challenge']))reply(400,[]);reply(200,['id'=>$service->begin($body['challenge'])]);}
+  if(!is_array($body)||array_keys($body)!==['id','verifier']||!is_string($body['id'])||!is_string($body['verifier']))reply(400,[]);
+  $result=$service->poll($body['id'],$body['verifier']);reply($result===null?202:200,$result??['pending'=>true]);
+ }
  if($path==='/v1/activate'){
   if(!is_array($body)||array_keys($body)!==['code']||!is_string($body['code']))reply(400,['error'=>'Invalid request']);
   $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
