@@ -1,4 +1,4 @@
-import http from 'node:http';
+import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import ExcelJS from 'exceljs';
@@ -15,7 +15,7 @@ customers=next;return customers.size;}
 await reloadExcel();
 const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
 const seen=new Map();
-const server=http.createServer(async(req,res)=>{
+const {server,bind,secure}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
  if(req.method!=='POST'||req.url!=='/call')return reply(404,{});
  const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
@@ -46,6 +46,6 @@ server.on('upgrade',(req,socket,head)=>{
  });
  });
 });
-server.listen(8765,process.env.CALL_BRIDGE_BIND||'127.0.0.1',()=>console.log('Local prototype port 8765; no cloud connection. HTTP only: isolated test network.'));
+server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only')));
 
 startAdmin(()=>config,next=>{config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel);
