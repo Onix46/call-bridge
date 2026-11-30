@@ -1,6 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {activate,saveActivation} from './activation.mjs';import {mkdtempSync,readFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {activate,saveActivation,accountUrl} from './activation.mjs';import {mkdtempSync,readFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
 const authority={endpoint:'https://example.invalid/v1/lease',publicKey:'test-key'},code='a'.repeat(64),installation='11111111-1111-4111-8111-111111111111',token='b'.repeat(64);
 test('activation sends only code, rejects redirects and stores returned credentials',async()=>{const a=await activate(authority,code,{request:async(url,o)=>{assert.equal(url,'https://example.invalid/v1/activate');assert.equal(o.redirect,'error');assert.deepEqual(JSON.parse(o.body),{code});return {ok:true,json:async()=>({installation,token})};}});assert.deepEqual(a,{...authority,installation,token});const d=mkdtempSync(join(tmpdir(),'cb-activation-'));try{const p=join(d,'license-config.json');saveActivation(a,p);assert.deepEqual(JSON.parse(readFileSync(p,'utf8')),a);}finally{rmSync(d,{recursive:true,force:true});}});
 test('invalid code never reaches network',async()=>{await assert.rejects(activate(authority,'bad',{request:()=>assert.fail('unexpected network')}));});
 test('invalid response rejected',async()=>{await assert.rejects(activate(authority,code,{request:async()=>({ok:true,json:async()=>({installation,token:'bad'})})}));});
+
+test('account link uses only trusted HTTPS authority and never includes secrets',()=>{assert.equal(accountUrl({...authority,token}),'https://example.invalid/account');for(const endpoint of ['http://example.invalid/v1/lease','https://user:pass@example.invalid/v1/lease','https://example.invalid/v1/lease?secret=x','https://example.invalid/other'])assert.throws(()=>accountUrl({endpoint}));});

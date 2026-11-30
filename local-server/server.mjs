@@ -3,7 +3,7 @@ import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import ExcelJS from 'exceljs';
-import {activate,loadAuthority,saveActivation} from './activation.mjs';
+import {activate,loadAuthority,saveActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
@@ -62,7 +62,7 @@ server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS
 
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
  setup:()=>setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')}),
- status:()=>({configured:existsSync('license-authority.json'),activated:!!licensing,development}),
+ status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  activate:async code=>{if(licensing)throw Error('Установка уже активирована');const settings=await activate(loadAuthority(),code);const next=createLicenseClient(settings);saveActivation(settings);licensing=next;for(const c of sockets.clients)c.terminate();return {activated:true};}
 });
 
