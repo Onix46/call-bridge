@@ -10,7 +10,7 @@ jobs:
           node-version: '20'
       - run: npm install --no-audit --no-fund
         working-directory: local-server
-      - run: node --test local-server/*.test.mjs
+      - run: node --test --test-concurrency=1 local-server/*.test.mjs
         env:
           CALL_BRIDGE_UNSAFE_TEST_ONLY: '1'
       - run: node --check local-server/admin.mjs && node --check local-server/admin.js && node --check local-server/server.mjs && node --check extension/worker.js && node --check extension/popup.js
