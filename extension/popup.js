@@ -1,0 +1,6 @@
+const el=id=>document.getElementById(id);
+(async()=>{const {address,token}=await chrome.storage.local.get(['address','token']);el('address').value=address||'ws://127.0.0.1:8765/ws';el('token').value=token||'';})();
+el('save').onclick=async()=>{try{const u=new URL(el('address').value);if(!['ws:','wss:'].includes(u.protocol)||u.pathname!=='/ws')throw Error();await chrome.storage.local.set({address:u.href,token:el('token').value.trim()});}catch{el('status').textContent='Неверный адрес';}};
+el('clear').onclick=()=>chrome.storage.session.remove('calls');
+async function render(){const {connected,calls=[]}=await chrome.storage.session.get(['connected','calls']);el('status').textContent=connected?'Подключено':'Нет соединения';el('calls').replaceChildren();for(const c of calls){const a=document.createElement('article');a.textContent=[c.source,new Date(c.time).toLocaleTimeString(),c.phone||'Номер скрыт',c.name,...c.clients.map(x=>[x.name,x.company,x.manager&&'Менеджер: '+x.manager,x.note].filter(Boolean).join('\n'))].filter(Boolean).join('\n');el('calls').append(a);}}
+chrome.storage.onChanged.addListener((c,a)=>{if(a==='session')render()});chrome.action.setBadgeText({text:''});render();
