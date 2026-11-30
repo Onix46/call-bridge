@@ -14,6 +14,7 @@ jobs:
       - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: bash -n deploy/reg-publish.sh && bash -n deploy/reg-sync.sh && php -l deploy/reg-host-config.php && php -l deploy/reg-enroll-owner.php && php -l deploy/reg-enable-owner.php && php -l deploy/reg-public-key.php
       - run: php licensing/bin/check-owner-price.php
+      - run: php licensing/bin/check-pilot-packages.php
       - run: node --check licensing/public/site-motion.js
       - name: Verify missing configuration fails safely
         run: |

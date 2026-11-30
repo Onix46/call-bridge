@@ -24,7 +24,7 @@ function page(string $title,string $content):never {
   try{
    require_once __DIR__.'/../src/OwnerAdmin.php';
    $pdo=db();$state=(new AuthSecurity($pdo))->state($_SESSION['account']);
-   if($state['verified_at']&&(int)$state['session_version']===($_SESSION['session_version']??-1)&&(new OwnerAdmin($pdo))->allowed($_SESSION['account']))$nav.='<a href="/owner">Управление сервисом</a>';
+   if($state['verified_at']&&(int)$state['session_version']===($_SESSION['session_version']??-1)&&(new OwnerAdmin($pdo))->allowed($_SESSION['account']))$nav.='<a href="/owner">Управление сервисом</a><a href="/account/downloads">Загрузки</a>';
   }catch(Throwable $e){}
  }
  header('Content-Type: text/html; charset=utf-8');
@@ -47,6 +47,7 @@ if($path==='/device'){
  if($method!=='GET'){http_response_code(405);exit;}
  page('Подключение','<h1>Подключить Call Bridge Server?</h1><p>Подтверждайте только запрос, который вы сами начали в локальной программе. Сверьте последние 8 символов: <strong>'.h(substr($request,-8)).'</strong>.</p><form method="post" action="/device">'.csrf().'<input type="hidden" name="id" value="'.h($request).'"><button class="btn">Подтвердить подключение</button></form>');
 }
+if($path==='/account/downloads'){require __DIR__.'/../src/download-page.php';exit;}
 if($path==='/account/billing'){require __DIR__.'/../src/billing-page.php';exit;}
 if($path==='/owner'){require __DIR__.'/../src/owner-page.php';exit;}
 $error='';$code=null;
