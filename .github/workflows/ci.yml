@@ -13,6 +13,7 @@ jobs:
       - run: node --test --test-concurrency=1 local-server/*.test.mjs
         env:
           CALL_BRIDGE_UNSAFE_TEST_ONLY: '1'
+          CB_TEST_OPENSSL: '1'
       - run: node --check local-server/admin.mjs && node --check local-server/admin.js && node --check local-server/server.mjs && node --check extension/worker.js && node --check extension/popup.js
   widget:
     runs-on: ubuntu-latest
