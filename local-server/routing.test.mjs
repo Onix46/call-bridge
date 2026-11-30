@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {recipients,authenticate,normalize,validate} from './routing.mjs';
+const config={phones:[{id:'p1',token:'a'.repeat(32)},{id:'p2',token:'b'.repeat(32)}],workstations:[{id:'w1',token:'c'.repeat(32)},{id:'w2',token:'d'.repeat(32)},{id:'w3',token:'e'.repeat(32),enabled:false}],routes:[{phone:'p1',workstation:'w1'},{phone:'p1',workstation:'w2'},{phone:'p2',workstation:'w1'},{phone:'p1',workstation:'w3'}]};
+test('one phone broadcasts to two permitted seats',()=>assert.deepEqual(recipients(config,'p1'),['w1','w2']));
+test('one seat receives multiple phones; other seats excluded',()=>assert.deepEqual(recipients(config,'p2'),['w1']));
+test('phone cannot authenticate as browser',()=>assert.equal(authenticate(config.workstations,'a'.repeat(32)),undefined));
+test('disabled seat rejected',()=>assert.equal(authenticate(config.workstations,'e'.repeat(32)),undefined));
+test('normalize Russian numbers',()=>assert.equal(normalize('8 (900) 123-45-67'),'79001234567'));
+test('reject duplicate credentials',()=>assert.throws(()=>validate({...config,phones:[config.phones[0],{id:'p3',token:config.phones[0].token}]})));
+test('valid config',()=>assert.equal(validate(config),config));

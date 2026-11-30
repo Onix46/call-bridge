@@ -1,0 +1,45 @@
+import http from 'node:http';
+import {readFileSync,existsSync} from 'node:fs';
+import {WebSocketServer,WebSocket} from 'ws';
+import ExcelJS from 'exceljs';
+import {authenticate,recipients,normalize,validate} from './routing.mjs';
+const config=validate(JSON.parse(readFileSync('local-config.json','utf8')));
+const customers=new Map();
+if(existsSync('clients.xlsx')){
+ const book=new ExcelJS.Workbook();await book.xlsx.readFile('clients.xlsx');
+ book.worksheets[0]?.eachRow((row,i)=>{if(i===1)return;const n=normalize(row.getCell(1).text);if(!n)return;const item={name:row.getCell(2).text,company:row.getCell(3).text,note:row.getCell(4).text,manager:row.getCell(5).text};customers.set(n,[...(customers.get(n)||[]),item]);});
+}
+const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
+const seen=new Map();
+const server=http.createServer(async(req,res)=>{
+ const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
+ if(req.method!=='POST'||req.url!=='/call')return reply(404,{});
+ const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
+ if(!source)return reply(401,{});
+ try{
+ let raw='';for await(const part of req){raw+=part;if(raw.length>4096)return reply(413,{});}
+ const p=JSON.parse(raw);
+ if(typeof p.id!=='string'||!p.id||p.id.length>100||typeof p.phone!=='string'||p.phone.length>80||!Number.isFinite(p.time)||Math.abs(Date.now()-p.time)>120000)return reply(400,{});
+ const id=source.id+':'+p.id;
+ for(const [key,t] of seen)if(Date.now()-t>120000)seen.delete(key);
+ if(seen.has(id))return reply(200,{duplicate:true});
+ seen.set(id,Date.now());
+ const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:customers.get(normalize(p.phone))||[]};
+ const allowed=new Set(recipients(config,source.id));
+ for(const c of sockets.clients)if(c.readyState===WebSocket.OPEN&&allowed.has(c.workstation))c.send(JSON.stringify(event));
+ return reply(200,{ok:true});
+ }catch{return reply(400,{error:'Invalid request'});}
+});
+server.on('upgrade',(req,socket,head)=>{
+ if(req.url!=='/ws'){socket.destroy();return;}
+ sockets.handleUpgrade(req,socket,head,c=>{
+ const timer=setTimeout(()=>c.close(1008),5000);
+ c.on('error',()=>{});c.on('close',()=>clearTimeout(timer));
+ c.on('message',raw=>{
+ if(c.workstation){if(raw.toString()==='ping')c.send(JSON.stringify({type:'pong'}));return;}
+ const w=authenticate(config.workstations,raw.toString());if(!w)return c.close(1008);
+ c.workstation=w.id;clearTimeout(timer);c.send(JSON.stringify({type:'ready'}));
+ });
+ });
+});
+server.listen(8765,process.env.CALL_BRIDGE_BIND||'127.0.0.1',()=>console.log('Local prototype port 8765; no cloud connection. HTTP only: isolated test network.'));

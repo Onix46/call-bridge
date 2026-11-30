@@ -1,0 +1,10 @@
+node_modules/
+local-config.json
+clients.xlsx
+*.key
+*.pem
+*.jks
+*.apk
+.gradle/
+**/build/
+local.properties
