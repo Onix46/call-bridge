@@ -1,7 +1,7 @@
 import {createPublicKey,randomBytes} from 'node:crypto';
-import {readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
-export function loadAuthority(path='license-authority.json'){
- const a=JSON.parse(readFileSync(path,'utf8'));const endpoint=new URL(a.endpoint);
+import {readFileSync,writeFileSync,renameSync,unlinkSync,existsSync} from 'node:fs';
+export function loadAuthority(path='license-authority.json',bundled=new URL('./bundled-authority.json',import.meta.url)){
+ const a=JSON.parse(readFileSync(existsSync(bundled)?bundled:path,'utf8'));const endpoint=new URL(a.endpoint);
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash||endpoint.pathname!=='/v1/lease')throw Error('Некорректный адрес сервиса лицензий');
  const key=createPublicKey(a.publicKey);if(key.asymmetricKeyType!=='ed25519')throw Error('Некорректный публичный ключ');
  return {endpoint:endpoint.href,publicKey:key.export({type:'spki',format:'pem'})};
