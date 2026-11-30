@@ -20,6 +20,10 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  const action=JSON.parse(body||'{}');
  if(req.url==='/setup-status')return send(200,license.setup());
  if(req.url==='/license-status')return send(200,license.status());
+ if(['/device-start','/device-poll','/device-cancel'].includes(req.url)){
+ if(activating)return send(409,{error:'Активация уже выполняется'});
+ activating=true;try{return send(200,await (req.url==='/device-start'?license.deviceStart():req.url==='/device-poll'?license.devicePoll():license.deviceCancel()));}finally{activating=false;}
+ }
  if(req.url==='/activate'){
  if(activating)return send(409,{error:'Активация уже выполняется'});
  activating=true;try{return send(200,await license.activate(action.code));}finally{activating=false;}
