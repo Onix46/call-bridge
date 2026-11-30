@@ -1,3 +1,4 @@
+import {advertise} from './advertise.mjs';
 import {discoveryRecord} from './discovery.mjs';
 import {deviceActivation} from './device-activation.mjs';
 import {readTlsStatus} from './tls-status.mjs';
@@ -65,7 +66,14 @@ server.on('upgrade',(req,socket,head)=>{
  });
  });
 });
-server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only')));
+server.listen(8765,bind,()=>{
+ console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only'));
+ if(secure&&process.env.CALL_BRIDGE_DISCOVERY==='1'){
+ const s=setupStatus({config,secure,bind,activated:!!licensing,configured:false,connectedSeats:0,excelLoaded:false});
+ const tls=readTlsStatus(process.env.CALL_BRIDGE_TLS_CERT,process.env.CALL_BRIDGE_TLS_KEY,s.addresses);
+ const stop=advertise(tls.addresses);server.once('close',stop);
+ }
+});
 
 let deviceFlow=null;
 function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}

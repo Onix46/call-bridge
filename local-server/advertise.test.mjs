@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {advertisementOptions,advertise} from './advertise.mjs';
+test('advertisement contains only private address and protocol version',()=>{assert.deepEqual(advertisementOptions(['https://192.168.1.5:8765','https://8.8.8.8:8765']),[{name:'Call Bridge 192.168.1.5',type:'callbridge',protocol:'tcp',port:8765,txt:{v:'1',ip:'192.168.1.5'}}]);});
+test('publish only eligible interface and clean up',()=>{const published=[];let closed=0;const stop=advertise(['https://10.0.0.2:8765'],{create:ip=>{assert.equal(ip,'10.0.0.2');return {publish:o=>published.push(o),destroy:()=>closed++};}});assert.equal(published.length,1);stop();assert.equal(closed,1);});
