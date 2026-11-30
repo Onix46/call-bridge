@@ -10,3 +10,6 @@ Apache document root licensing/public; rewrite all non-file requests to index.ph
 
 ## 0.10.0 owner portal
 For existing DB apply migrations/001_owner_admin.sql; fresh DB uses schema.sql. Grant owner only to a controlled pre-created account through CLI bin/grant-owner.php ACCOUNT_UUID. Set CB_OWNER_ENABLED=1 only in restricted test deployment; /owner checks the role per request. Admin changes access manually, not payment status. Tariff values are stored in kopecks and trial settings are not yet applied. Audit tracks subscription and tariff changes. Keep /owner behind additional network access control until MFA, rate limiting and tests are ready. No customer call data in this module.
+
+## 0.11.0 security
+Apply migrations/002_account_security.sql on existing DB. CB_MAIL_ENABLED=1, CB_PUBLIC_ORIGIN (exact HTTPS origin), CB_MAIL_FROM and configured PHP mail transport required. No mail is sent until enabled. Confirm owner email before using /owner. Password reset revokes web sessions, not installation tokens. Rate limits use REMOTE_ADDR (configure trusted reverse proxy at server level, never trust arbitrary forwarded headers). Schedule periodic cleanup of old rate-limit buckets and expired tokens. Keep public registration closed and owner portal network restricted until MFA, delivery and database tests pass. No production email or deployment performed.

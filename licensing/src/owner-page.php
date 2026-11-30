@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/OwnerAdmin.php';
 $id=requireAccount();
 $owner=new OwnerAdmin(db());
-if(getenv('CB_OWNER_ENABLED')!=='1'||!$owner->allowed($id)){http_response_code(403);page('Доступ запрещён','<h1>Доступ запрещён</h1>');}
+if(!(new AuthSecurity(db()))->state($id)['verified_at']||getenv('CB_OWNER_ENABLED')!=='1'||!$owner->allowed($id)){http_response_code(403);page('Доступ запрещён','<h1>Доступ запрещён</h1>');}
 function ownerInt(string $name,int $min,int $max):int{
  $v=filter_var($_POST[$name]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>$min,'max_range'=>$max]]);
  if($v===false)throw new DomainException('Проверьте числовые значения.');return $v;
