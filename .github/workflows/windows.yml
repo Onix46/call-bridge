@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'windows/**'
+      - 'scripts/bundle-authority.mjs'
       - 'local-server/**'
       - 'extension/**'
       - '.github/workflows/windows.yml'
   push:
     paths:
       - 'windows/**'
+      - 'scripts/bundle-authority.mjs'
       - 'local-server/**'
       - 'extension/**'
       - '.github/workflows/windows.yml'
@@ -50,6 +52,10 @@ jobs:
           if (!(Test-Path windows/stage/runtime/LICENSE.txt)) { throw 'Missing bundled license' }
           Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js -Destination windows/stage/local-server
           Remove-Item windows/stage/local-server/*.test.mjs
+          if (Test-Path windows/approved-authority.json) {
+            node scripts/bundle-authority.mjs windows/approved-authority.json windows/stage/local-server/bundled-authority.json
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid approved licensing authority' }
+          } else { Write-Host 'Development build: no approved licensing authority bundled.' }
           Push-Location windows/stage/local-server
           npm install --omit=dev --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
