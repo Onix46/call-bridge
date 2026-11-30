@@ -1,5 +1,6 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {parseGateway,appendCall} from './widget.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {parseGateway,appendCall,parseInvite} from './widget.mjs';
 test('same HTTPS address as Android',()=>assert.deepEqual(parseGateway('https://192.168.1.2:8765'),{address:'wss://192.168.1.2:8765/ws',pair:'https://192.168.1.2:8765/pair',permission:'https://192.168.1.2/*'}));
 test('reject insecure LAN and credentials',()=>{for(const s of ['http://192.168.1.2:8765','https://u:p@example.org','https://example.org/other','https://example.org/?x=1'])assert.throws(()=>parseGateway(s));});
 test('loopback test',()=>assert.equal(parseGateway('ws://127.0.0.1:8765/ws').pair,'http://127.0.0.1:8765/pair'));
 test('independent calls, deduplication and session limit',()=>{let c=[];for(let i=0;i<22;i++)c=appendCall(c,{id:'p:'+i});assert.equal(c.length,20);assert.equal(c[0].id,'p:21');assert.equal(appendCall(c,{id:'p:21'}),c);assert.notEqual(appendCall(c,{id:'q:21'}),c);});
+test('workstation invitation parses without network',()=>{const p={v:1,kind:'workstations',address:'https://192.168.1.2:8765',code:'a'.repeat(32)};assert.deepEqual(parseInvite(JSON.stringify(p)),{address:p.address,code:p.code});for(const q of [{...p,kind:'phones'},{...p,address:'http://localhost'},{...p,address:'https://u:p@example.org'},{...p,code:'bad'}])assert.throws(()=>parseInvite(JSON.stringify(q)));});
