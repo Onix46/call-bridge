@@ -14,4 +14,16 @@ function cbHostConfig(): void {
  putenv('CB_DB_USER=u3592131_callbridge_user');
  putenv('CB_PUBLIC_ORIGIN=https://xn--80ab3bgmd.xn--p1ai');
  foreach(['CB_OPEN_REGISTRATION','CB_OWNER_ENABLED','CB_MAIL_ENABLED','CB_TRIAL_ENABLED','CB_BILLING_TEST_ENABLED','CB_DEVICE_ACTIVATION_ENABLED'] as $flag)putenv($flag.'=0');
+ // Enable owner access only after local enrollment; public registration remains closed.
+ $marker=$dir.'/owner-enabled';
+ if(is_file($marker)&&!is_link($marker)&&(fileperms($marker)&0077)===0&&trim((string)file_get_contents($marker))==='1'){
+  $mfa=$dir.'/owner-mfa-key.txt';
+  if(is_link($mfa)||!is_file($mfa)||(fileperms($mfa)&0077)!==0)throw new RuntimeException('Owner configuration unavailable');
+  $encoded=trim((string)file_get_contents($mfa));
+  $key=base64_decode($encoded,true);
+  if(!is_string($key)||strlen($key)!==SODIUM_CRYPTO_SECRETBOX_KEYBYTES)throw new RuntimeException('Owner configuration unavailable');
+  putenv('CB_MFA_KEY='.$encoded);
+  putenv('CB_OWNER_ENABLED=1');
+  putenv('CB_DEVICE_ACTIVATION_ENABLED=1');
+ }
 }
