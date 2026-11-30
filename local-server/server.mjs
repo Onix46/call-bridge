@@ -1,4 +1,5 @@
 import {deviceActivation} from './device-activation.mjs';
+import {readTlsStatus} from './tls-status.mjs';
 import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
@@ -64,7 +65,7 @@ server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS
 let deviceFlow=null;
 function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
- setup:()=>setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')}),
+ setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:existsSync('license-authority.json'),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')});const tls=readTlsStatus(process.env.CALL_BRIDGE_TLS_CERT,process.env.CALL_BRIDGE_TLS_KEY,s.addresses);return {...s,addresses:tls.addresses,tls};},
  status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
