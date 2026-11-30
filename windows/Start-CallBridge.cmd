@@ -17,6 +17,8 @@ set "CALL_BRIDGE_BIND=127.0.0.1"
 set "CALL_BRIDGE_UNSAFE_TEST_ONLY="
 set "CALL_BRIDGE_TLS_CERT="
 set "CALL_BRIDGE_TLS_KEY="
+set "CALL_BRIDGE_DISCOVERY="
+if exist "%DATA%\enable-discovery.flag" set "CALL_BRIDGE_DISCOVERY=1"
 if exist "%DATA%\tls-cert.pem" if exist "%DATA%\tls-key.pem" (
  set "CALL_BRIDGE_TLS_CERT=%DATA%\tls-cert.pem"
  set "CALL_BRIDGE_TLS_KEY=%DATA%\tls-key.pem"
