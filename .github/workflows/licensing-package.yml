@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'licensing/**'
+      - 'deploy/**'
       - '.github/workflows/licensing-package.yml'
 jobs:
   package:
@@ -11,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: bash -n deploy/reg-publish.sh && php -l deploy/reg-host-config.php
       - name: Verify missing configuration fails safely
         run: |
           if php licensing/bin/preflight.php; then exit 1; fi
