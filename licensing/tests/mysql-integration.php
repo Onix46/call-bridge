@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+foreach(['AuthSecurity','TrialService','ActivationService','LeaseService','BillingService','OwnerAdmin'] as $name)require __DIR__.'/../src/'.$name.'.php';
+if(PHP_SAPI!=='cli'||getenv('CB_INTEGRATION_TEST')!=='1')throw new RuntimeException('Isolated test database required');
+$db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+if($db->query('SELECT DATABASE()')->fetchColumn()!=='callbridge_ci')throw new RuntimeException('Refusing non-test database');
+function check(bool $ok,string $name):void{if(!$ok)throw new RuntimeException($name);echo "PASS: $name\n";}
+function denied(callable $f,string $name):void{try{$f();}catch(DomainException $e){check(true,$name);return;}throw new RuntimeException('Expected denial: '.$name);}
+function id():string{$h=bin2hex(random_bytes(16));return substr($h,0,8).'-'.substr($h,8,4).'-4'.substr($h,13,3).'-8'.substr($h,17,3).'-'.substr($h,20);}
+function account(PDO $db,bool $verified):string{$id=id();$q=$db->prepare('INSERT INTO accounts(id,email,password_hash) VALUES(?,?,?)');$q->execute([$id,$id.'@example.invalid',password_hash('synthetic-test-password',PASSWORD_DEFAULT)]);$db->prepare('INSERT INTO subscriptions(account_id,seat_limit,valid_until) VALUES(?,0,0)')->execute([$id]);$db->prepare('INSERT INTO account_security(account_id,verified_at) VALUES(?,?)')->execute([$id,$verified?time():null]);return $id;}
+function sub(PDO $db,string $id):array{$q=$db->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=?');$q->execute([$id]);$r=$q->fetch(PDO::FETCH_ASSOC);return [(int)$r['seat_limit'],(int)$r['valid_until']];}
+putenv('CB_TRIAL_ENABLED=1');putenv('CB_BILLING_TEST_ENABLED=1');
+$a=account($db,false);$b=account($db,true);
+$db->exec('INSERT INTO tariff_settings(id,monthly_price_kopecks,trial_days,trial_seats) VALUES(1,29900,14,2)');
+$auth=new AuthSecurity($db);$trial=new TrialService($db);
+check(!$trial->claim($a),'unverified account cannot claim trial');
+$code=$auth->issue($a,'verify');check($auth->consume($code,'verify'),'email verification');check(!$auth->consume($code,'verify'),'verification token single use');
+check($trial->claim($a),'verified trial granted');check(!$trial->claim($a),'trial not granted twice');
+[$limit,$until]=sub($db,$a);check($limit===2&&$until>time(),'trial seat limit and expiry');
+$version=(int)$auth->state($a)['session_version'];$reset=$auth->issue($a,'reset');check($auth->consume($reset,'reset','new-synthetic-password'),'password reset');check((int)$auth->state($a)['session_version']===$version+1,'old web sessions revoked');
+check($auth->allow('ci',$a,1,900)&&!$auth->allow('ci',$a,1,900),'request limit');
+$activation=new ActivationService($db);
+function activate(PDO $db,ActivationService $service,string $id):array{$code=bin2hex(random_bytes(32));$db->prepare('INSERT INTO activation_codes(code_hash,account_id,expires_at) VALUES(?,?,?)')->execute([hash('sha256',$code),$id,time()+600]);$i=$service->redeem($code);denied(fn()=>$service->redeem($code),'activation single use');return $i;}
+$i=activate($db,$activation,$a);$j=activate($db,$activation,$a);
+$keys=sodium_crypto_sign_keypair();$lease=new LeaseService($db,sodium_crypto_sign_secretkey($keys));
+$s1=id();$s2=id();$s3=id();$permit=$lease->issue($i['token'],$s1);
+check(sodium_crypto_sign_verify_detached(base64_decode($permit['signature']),base64_decode($permit['payload']),sodium_crypto_sign_publickey($keys)),'license signature');
+$lease->issue($j['token'],$s2);denied(fn()=>$lease->issue($i['token'],$s3),'seat quota across installations');
+check(is_array($lease->issue($i['token'],$s1)),'existing seat renewal');
+$billing=new BillingService($db);$order=$billing->create($a,id(),2,1);check($order['amount']===59800,'server price calculation');
+denied(fn()=>$billing->confirmTest($order['id'],'wrong','wrong',1,'RUB'),'wrong amount rejected');
+check($billing->confirmTest($order['id'],'evt1','pay1',$order['amount'],'RUB')==='paid','renewal confirmed');
+$after=sub($db,$a);check($after===[2,$until+2592000],'renewal preserves remaining time');
+check($billing->confirmTest($order['id'],'evt1','pay1',$order['amount'],'RUB')==='duplicate','duplicate payment ignored');check(sub($db,$a)===$after,'duplicate does not extend subscription');
+check(count($billing->history($b))===0,'other account cannot see orders');
+$upgrade=$billing->create($a,id(),3,0);check($upgrade['amount']>0,'upgrade quote');check($billing->confirmTest($upgrade['id'],'evt2','pay2',$upgrade['amount'],'RUB')==='paid','upgrade confirmed');check(sub($db,$a)===[3,$after[1]],'upgrade preserves expiry');
+$owner=new OwnerAdmin($db);denied(fn()=>$owner->dashboard($b),'non-owner denied');
+$db->prepare('INSERT INTO owner_admins(account_id) VALUES(?)')->execute([$b]);$owner->setSubscription($b,$a,0,0);denied(fn()=>$lease->issue($i['token'],$s1),'inactive subscription denied');
+echo "MySQL integration checks completed\n";

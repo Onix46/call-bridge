@@ -38,3 +38,38 @@ jobs:
       - run: php licensing/tests/totp.php
 
       - run: php licensing/tests/billing.php
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: callbridge_ci
+          MYSQL_USER: cb_test
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      CB_INTEGRATION_TEST: '1'
+      CB_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=callbridge_ci;charset=utf8mb4
+      CB_DB_USER: cb_test
+      CB_DB_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, sodium
+          coverage: none
+      - name: Load isolated schema
+        env:
+          MYSQL_PWD: ci-only-password
+        run: mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
+      - run: php licensing/tests/mysql-integration.php
