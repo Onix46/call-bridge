@@ -1,17 +1,17 @@
 [Setup]
 AppId=CallBridge.Local
-AppName=Call Bridge Local
-AppVersion=0.18.0
+AppName=Call Bridge Server
+AppVersion=0.19.0
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.18.0-x64
+OutputBaseFilename=CallBridge-Setup-0.19.0-x64
 Compression=lzma2
 SolidCompression=yes
-UninstallDisplayName=Call Bridge Local
+UninstallDisplayName=Call Bridge Server
 [Files]
 Source: "stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]

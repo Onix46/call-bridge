@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {setupStatus} from './setup.mjs';
+const args={config:{phones:[{token:'secret'},{enabled:false}],workstations:[{}],routes:[{}]},secure:true,bind:'0.0.0.0',activated:false,configured:true,connectedSeats:0,excelLoaded:false,addresses:{eth:[{family:'IPv4',internal:false,address:'192.168.1.8'},{family:'IPv6',internal:false,address:'::2'}],lo:[{family:'IPv4',internal:true,address:'127.0.0.1'}]}};
+test('setup status exposes counts and LAN candidate only, no credentials',()=>{const s=setupStatus(args);assert.deepEqual(s.addresses,['https://192.168.1.8:8765']);assert.equal(s.phones,1);assert.equal(s.seats,1);assert.ok(!JSON.stringify(s).includes('secret'));});
+test('no LAN addresses for loopback or insecure transport',()=>{assert.deepEqual(setupStatus({...args,bind:'127.0.0.1'}).addresses,[]);assert.deepEqual(setupStatus({...args,secure:false}).addresses,[]);});
