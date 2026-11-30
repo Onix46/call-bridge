@@ -18,7 +18,13 @@ cd "$repo"
 sha=$(git rev-parse HEAD)
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
 # Only deploy releases explicitly approved by a local marker containing the commit SHA.
-[[ "$(cat "$private/enable-publication")" == "$sha" ]] || { echo 'Commit not approved for publication'; exit 0; }
+approval=$(cat "$private/enable-publication")
+if [[ "$approval" == 'approved-branch-v1' ]]; then
+ git fetch --no-tags origin refs/heads/publish-approved:refs/remotes/origin/publish-approved
+ [[ "$(git rev-parse refs/remotes/origin/publish-approved)" == "$sha" ]] || { echo 'Commit not approved for publication'; exit 0; }
+else
+ [[ "$approval" == "$sha" ]] || { echo 'Commit not approved for publication'; exit 0; }
+fi
 [[ ! -L "$private/published-sha" ]]
 if [[ -f "$private/published-sha" && "$(cat "$private/published-sha")" == "$sha" ]]; then exit 0; fi
 stage=$(mktemp -d "$private/release.XXXXXXXX")
