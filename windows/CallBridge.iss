@@ -1,14 +1,14 @@
 [Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Server
-AppVersion=0.26.0
+AppVersion=0.27.0
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.26.0-x64
+OutputBaseFilename=CallBridge-Setup-0.27.0-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Server
@@ -19,6 +19,7 @@ Name: "{group}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; WorkingDir:
 Name: "{group}\Data folder"; Filename: "{app}\Open-Data.cmd"
 Name: "{userdesktop}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; Tasks: desktopicon
 Name: "{userstartup}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; WorkingDir: "{app}"; Tasks: autostart
+Name: "{group}\Network status"; Filename: "powershell.exe"; Parameters: "-NoProfile -File ""{app}\Network-Settings.ps1"" -Action Status"; WorkingDir: "{app}"
 [Tasks]
 Name: "autostart"; Description: "Start Call Bridge when signing in to Windows"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
