@@ -4,6 +4,7 @@ require_once __DIR__.'/OwnerAdmin.php';
 $id=requireAccount();
 $owner=new OwnerAdmin(db());
 if(!(new AuthSecurity(db()))->state($id)['verified_at']||getenv('CB_OWNER_ENABLED')!=='1'||!$owner->allowed($id)){http_response_code(403);page('Доступ запрещён','<h1>Доступ запрещён</h1>');}
+if((int)($_SESSION['owner_mfa_until']??0)<=time()){require __DIR__.'/owner-mfa-page.php';exit;}
 function ownerInt(string $name,int $min,int $max):int{
  $v=filter_var($_POST[$name]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>$min,'max_range'=>$max]]);
  if($v===false)throw new DomainException('Проверьте числовые значения.');return $v;
@@ -28,7 +29,7 @@ $d=$owner->dashboard($id,$offset);$s=$d['stats'];$t=$d['tariff']?:[];
 $html='<h1>Управление Call Bridge</h1><p>Только коммерческие аккаунты. Клиентские базы недоступны.</p>';
 if($error!=='')$html.='<p class="notice">'.h($error).'</p>';elseif(isset($_GET['saved']))$html.='<p class="notice">Сохранено.</p>';
 $html.='<div class="grid"><article>Аккаунтов<h2>'.(int)$s['total'].'</h2></article><article>Активных подписок<h2>'.(int)$s['active'].'</h2></article><article>Лицензировано мест<h2>'.(int)$s['licensed'].'</h2></article></div>';
-$html.='<section><h2>Тариф</h2><p>Настройки пока не применяются к оплате и выдаче пробного доступа.</p><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="tariff"><label>Цена места в месяц, копейки<input type="number" min="1" max="100000000" name="price" required value="'.h((string)($t['monthly_price_kopecks']??'')).'"></label><label>Пробный период, дней (0 — выключен)<input type="number" min="0" max="90" name="days" value="'.(int)($t['trial_days']??0).'" required></label><label>Пробных мест<input type="number" min="0" max="100" name="seats" value="'.(int)($t['trial_seats']??0).'" required></label><button>Сохранить тариф</button></form></section>';
+$html.='<section><h2>Тариф</h2><p>Пробный доступ действует при включении CB_TRIAL_ENABLED. Оплата пока не подключена.</p><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="tariff"><label>Цена места в месяц, копейки<input type="number" min="1" max="100000000" name="price" required value="'.h((string)($t['monthly_price_kopecks']??'')).'"></label><label>Пробный период, дней (0 — выключен)<input type="number" min="0" max="90" name="days" value="'.(int)($t['trial_days']??0).'" required></label><label>Пробных мест<input type="number" min="0" max="100" name="seats" value="'.(int)($t['trial_seats']??0).'" required></label><button>Сохранить тариф</button></form></section>';
 $html.='<section><h2>Подписки</h2><p>Ручная выдача доступа, не подтверждение оплаты. Дата окончания — начало указанного дня UTC. Пустая дата отключает доступ. Уже выданные разрешения могут действовать до истечения.</p>';
 foreach($d['accounts'] as $a){
  $html.='<article><strong>'.h($a['email']).'</strong><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="subscription"><input type="hidden" name="account" value="'.h($a['id']).'"><label>Лимит мест<input type="number" min="0" max="100000" name="limit" required value="'.(int)$a['seat_limit'].'"></label><label>Окончание UTC<input type="date" name="until" value="'.((int)$a['valid_until']>0?h(gmdate('Y-m-d',(int)$a['valid_until'])):'').'"></label><button>Изменить доступ</button></form></article>';
