@@ -1,14 +1,14 @@
 [Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Local
-AppVersion=0.16.1
+AppVersion=0.17.0
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.16.1-x64
+OutputBaseFilename=CallBridge-Setup-0.17.0-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Local
