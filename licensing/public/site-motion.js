@@ -9,3 +9,25 @@
  stage.addEventListener('pointermove',e=>{if(!media.matches||e.pointerType!=='mouse')return;point={x:e.clientX,y:e.clientY};if(!raf)raf=requestAnimationFrame(draw);},{passive:true});
  stage.addEventListener('pointerleave',reset);stage.addEventListener('pointercancel',reset);media.addEventListener('change',reset);
 })();
+
+(() => {
+ const hover=matchMedia('(hover: hover) and (pointer: fine)');
+ for(const detail of document.querySelectorAll('.module-card')){
+  let pinned=false;
+  const summary=detail.querySelector('summary');
+  summary.addEventListener('click',e=>{e.preventDefault();pinned=!pinned;detail.open=pinned;});
+  detail.addEventListener('pointerenter',e=>{if(hover.matches&&e.pointerType==='mouse'&&!pinned)detail.open=true;});
+  detail.addEventListener('pointerleave',()=>{if(!pinned&&!detail.contains(document.activeElement))detail.open=false;});
+  detail.addEventListener('focusout',e=>{if(!pinned&&!detail.contains(e.relatedTarget))detail.open=false;});
+ }
+ const layout=document.querySelector('.story-layout');
+ if(!layout||!('IntersectionObserver' in window))return;
+ const steps=[...layout.querySelectorAll('[data-story]')],screens=[...layout.querySelectorAll('[data-screen]')],progress=[...layout.querySelectorAll('[data-progress]')];
+ if(!steps.length||steps.length!==screens.length)return;
+ const media=matchMedia('(min-width: 901px) and (prefers-reduced-motion: no-preference)');
+ let raf=0,active='';
+ const choose=()=>{raf=0;if(!media.matches)return;const target=innerHeight*.42;const step=steps.reduce((a,b)=>Math.abs(a.getBoundingClientRect().top+a.offsetHeight/2-target)<=Math.abs(b.getBoundingClientRect().top+b.offsetHeight/2-target)?a:b);const id=step.dataset.story;if(id===active)return;active=id;for(const x of steps)x.classList.toggle('current',x.dataset.story===id);for(const x of screens)x.hidden=x.dataset.screen!==id;for(const x of progress)x.classList.toggle('current',x.dataset.progress===id);};
+ const schedule=()=>{if(media.matches&&!raf)raf=requestAnimationFrame(choose);};
+ const reset=()=>{layout.classList.toggle('enhanced',media.matches);active='';schedule();};
+ addEventListener('scroll',schedule,{passive:true});addEventListener('resize',schedule,{passive:true});media.addEventListener('change',reset);reset();
+})();
