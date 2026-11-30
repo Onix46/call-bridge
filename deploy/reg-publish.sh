@@ -38,7 +38,7 @@ while IFS= read -r -d '' f; do "$php" -l "$f"; done < <(find "$stage/app" -type 
 # Refuse unexpected public files, including symlinks. No deletion of unknown files.
 while IFS= read -r -d '' item; do
  [[ ! -L "$item" && -f "$item" ]] || { echo 'Unexpected public entry'; exit 1; }
- case "$(basename "$item")" in index.html|index.php|site.css|.htaccess) ;; *) echo 'Unexpected public file'; exit 1;; esac
+ case "$(basename "$item")" in index.html|index.php|site.css|site-motion.js|.htaccess) ;; *) echo 'Unexpected public file'; exit 1;; esac
 done < <(find "$site" -mindepth 1 -maxdepth 1 -print0)
 backup=$(mktemp -d "$private/site-backup.XXXXXXXX")
 cp -a "$site/." "$backup/"
@@ -55,22 +55,27 @@ RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ index.php [L]
 EOF
 cp "$release/public/site.css" "$stage/site.css"
+cp "$release/public/site-motion.js" "$stage/site-motion.js"
 "$php" -l "$stage/index.php"
 # Existing index.html retained in backup; DirectoryIndex selects PHP.
 # Roll back only our three managed files on error.
 rollback(){
- for f in index.php site.css .htaccess; do
+ for f in index.php site.css site-motion.js .htaccess; do
   rm -f -- "$site/$f.cb-new"
   if [[ -f "$backup/$f" ]]; then cp -p "$backup/$f" "$site/$f"; else rm -f -- "$site/$f"; fi
  done
 }
 trap 'rollback; rm -rf -- "$stage"' ERR
-for f in site.css index.php .htaccess; do install -m 644 "$stage/$f" "$site/$f.cb-new"; mv -f "$site/$f.cb-new" "$site/$f"; done
+for f in site.css site-motion.js index.php .htaccess; do install -m 644 "$stage/$f" "$site/$f.cb-new"; mv -f "$site/$f.cb-new" "$site/$f"; done
 # HTTPS check with verified system trust, no redirects and no secrets.
 status=$(curl --fail --silent --show-error --max-time 20 -D "$stage/headers" -o "$stage/response" -w '%{http_code}' https://xn--80ab3bgmd.xn--p1ai/)
 [[ "$status" == 200 ]]
 tr -d '\r' < "$stage/headers" | grep -Fix "X-Call-Bridge-Release: $sha"
 grep -q 'Call Bridge' "$stage/response"
+for asset in site.css site-motion.js; do
+ curl --fail --silent --show-error --max-time 20 -o "$stage/remote-$asset" "https://xn--80ab3bgmd.xn--p1ai/$asset?v=$sha"
+ cmp "$stage/$asset" "$stage/remote-$asset"
+done
 printf '%s\n' "$sha" > "$private/published-sha"
 trap - ERR
 echo "Published $sha; backup $backup"
