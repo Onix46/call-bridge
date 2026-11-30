@@ -22,6 +22,7 @@ function page(string $title,string $content):never {
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $method=$_SERVER['REQUEST_METHOD'];
+if($path==='/owner'){require __DIR__.'/../src/owner-page.php';exit;}
 $error='';$code=null;
 try{
  if($method==='POST'){

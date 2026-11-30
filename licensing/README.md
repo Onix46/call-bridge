@@ -7,3 +7,6 @@ For a pre-created account issue a ten-minute single-use code using bin/issue-cod
 
 ## 0.9.0 web portal
 Apache document root licensing/public; rewrite all non-file requests to index.php, block direct site.php or use its own HTTPS enforcement. Configure equivalent routing in nginx. Keep secrets outside web root. Registration is disabled unless CB_OPEN_REGISTRATION=1; only enable in a restricted development environment until email verification, recovery, rate limiting, legal terms and privacy notice are implemented. New accounts have zero places and no automatic trial. No production payments or public launch. PHP lint is added to CI, not yet confirmed.
+
+## 0.10.0 owner portal
+For existing DB apply migrations/001_owner_admin.sql; fresh DB uses schema.sql. Grant owner only to a controlled pre-created account through CLI bin/grant-owner.php ACCOUNT_UUID. Set CB_OWNER_ENABLED=1 only in restricted test deployment; /owner checks the role per request. Admin changes access manually, not payment status. Tariff values are stored in kopecks and trial settings are not yet applied. Audit tracks subscription and tariff changes. Keep /owner behind additional network access control until MFA, rate limiting and tests are ready. No customer call data in this module.
