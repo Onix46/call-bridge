@@ -15,3 +15,7 @@ bind('all',()=>document.querySelectorAll('#matrix input').forEach(c=>c.checked=t
 bind('save',()=>change({op:'routes',routes:[...document.querySelectorAll('#matrix input:checked')].map(c=>({phone:c.dataset.phone,workstation:c.dataset.workstation}))}));
 bind('reload',async()=>msg('Загружено уникальных номеров: '+(await api('/reload-excel')).count));
 api('/config').then(c=>{config=c;render();}).catch(e=>msg(e.message+' — откройте ссылку из консоли шлюза.'));
+
+async function refreshLicense(){const s=await api('/license-status');$('licenseStatus').textContent=s.activated?'Активирована':s.development?'Режим разработки':s.configured?'Требуется активация':'Адрес лицензирования ещё не настроен';$('activateLicense').disabled=s.activated||!s.configured;$('activationCode').disabled=$('activateLicense').disabled;}
+bind('activateLicense',async()=>{const b=$('activateLicense');b.disabled=true;try{await api('/activate',{code:$('activationCode').value.trim()});$('activationCode').value='';msg('Активация выполнена');}finally{await refreshLicense();}});
+refreshLicense().catch(e=>msg(e.message));

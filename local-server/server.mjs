@@ -2,13 +2,15 @@ import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import ExcelJS from 'exceljs';
+import {activate,loadAuthority,saveActivation} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,normalize,validate} from './routing.mjs';
 let config=validate(JSON.parse(readFileSync('local-config.json','utf8')));
-const licensing=existsSync('license-config.json')?createLicenseClient(JSON.parse(readFileSync('license-config.json','utf8'))):null;
-if(!licensing&&!['127.0.0.1','::1'].includes(process.env.CALL_BRIDGE_BIND||'127.0.0.1'))throw Error('LAN requires license configuration');
+let licensing=existsSync('license-config.json')?createLicenseClient(JSON.parse(readFileSync('license-config.json','utf8'))):null;
+const development=process.env.CALL_BRIDGE_UNSAFE_TEST_ONLY==='1'&&['127.0.0.1','::1'].includes(process.env.CALL_BRIDGE_BIND||'127.0.0.1');
+const canDeliver=id=>licensing?licensing.valid(id):development;
 let customers=new Map();
 async function reloadExcel(){const next=new Map();
 if(existsSync('clients.xlsx')){
@@ -39,7 +41,7 @@ const {server,bind,secure}=createTransport(async(req,res)=>{
  seen.set(id,Date.now());
  const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:customers.get(normalize(p.phone))||[]};
  const allowed=new Set(recipients(config,source.id));
- for(const c of sockets.clients)if(c.readyState===WebSocket.OPEN&&allowed.has(c.workstation)&&(!licensing||licensing.valid(c.workstation)))c.send(JSON.stringify(event));
+ for(const c of sockets.clients)if(c.readyState===WebSocket.OPEN&&allowed.has(c.workstation)&&canDeliver(c.workstation))c.send(JSON.stringify(event));
  return reply(200,{ok:true});
  }catch{return reply(400,{error:'Invalid request'});}
 });
@@ -50,13 +52,16 @@ server.on('upgrade',(req,socket,head)=>{
  c.on('error',()=>{});c.on('close',()=>clearTimeout(timer));
  c.on('message',async raw=>{
  if(c.workstation){if(raw.toString()==='ping')c.send(JSON.stringify({type:'pong'}));return;}
- const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing&&!await licensing.renew(w.id))return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
+ const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
  c.workstation=w.id;c.deviceToken=w.token;clearTimeout(timer);c.send(JSON.stringify({type:'ready'}));
  });
  });
 });
 server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only')));
 
-startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing);
+startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
+ status:()=>({configured:existsSync('license-authority.json'),activated:!!licensing,development}),
+ activate:async code=>{if(licensing)throw Error('Установка уже активирована');const settings=await activate(loadAuthority(),code);const next=createLicenseClient(settings);saveActivation(settings);licensing=next;for(const c of sockets.clients)c.terminate();return {activated:true};}
+});
 
-if(licensing){setInterval(()=>{for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();}
+setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();

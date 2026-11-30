@@ -3,7 +3,8 @@ import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
 import {sameToken} from './routing.mjs';
-export function startAdmin(getConfig,applyConfig,reloadExcel,pairing){
+export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
+ let activating=false;
  const secret=randomBytes(32).toString('hex');
  const origin='http://127.0.0.1:8766';
  const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
@@ -17,6 +18,11 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing){
  try{
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
+ if(req.url==='/license-status')return send(200,license.status());
+ if(req.url==='/activate'){
+ if(activating)return send(409,{error:'Активация уже выполняется'});
+ activating=true;try{return send(200,await license.activate(action.code));}finally{activating=false;}
+ }
  if(req.url==='/config')return send(200,getConfig());
  if(req.url==='/pair-code'){
  if(!['phones','workstations'].includes(action.kind))return send(400,{});
