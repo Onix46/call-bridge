@@ -8,3 +8,7 @@ clients.xlsx
 .gradle/
 **/build/
 local.properties
+
+windows/stage/
+windows/output/
+windows/node-checksums.txt

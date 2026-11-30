@@ -1,0 +1,57 @@
+name: Windows prototype package
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'windows/**'
+      - 'local-server/**'
+      - 'extension/**'
+      - '.github/workflows/windows.yml'
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          architecture: x64
+      - name: Test gateway
+        working-directory: local-server
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+      - name: Stage application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force windows/stage/runtime, windows/stage/local-server | Out-Null
+          $node = (Get-Command node.exe).Source
+          Copy-Item $node windows/stage/runtime/node.exe
+          $version = (& node --version).Trim()
+          Invoke-WebRequest "https://nodejs.org/dist/$version/SHASUMS256.txt" -OutFile windows/node-checksums.txt
+          $entry = Get-Content windows/node-checksums.txt | Where-Object { $_ -match '  win-x64/node.exe$' }
+          if (-not $entry) { throw 'Missing runtime checksum' }
+          $expected = ($entry -split '\s+')[0]
+          if ((Get-FileHash windows/stage/runtime/node.exe -Algorithm SHA256).Hash -ne $expected) { throw 'Runtime checksum mismatch' }
+          Invoke-WebRequest "https://nodejs.org/dist/$version/LICENSE" -OutFile windows/stage/runtime/LICENSE.txt
+          Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js -Destination windows/stage/local-server
+          Remove-Item windows/stage/local-server/*.test.mjs
+          Push-Location windows/stage/local-server
+          npm install --omit=dev --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
+          Pop-Location
+          Copy-Item extension windows/stage/extension -Recurse
+          Copy-Item windows/Start-CallBridge.cmd,windows/Open-Data.cmd,windows/README.md windows/stage
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
+          & $iscc windows/CallBridge.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-windows-x64
+          path: windows/output/*.exe
+          if-no-files-found: error
