@@ -1,15 +1,22 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/../src/LeaseService.php';
+require __DIR__.'/../src/ActivationService.php';
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
 function reply(int $status,array $body): never {http_response_code($status);echo json_encode($body);exit;}
 if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['error'=>'HTTPS required']);
-if($_SERVER['REQUEST_METHOD']!=='POST' || parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)!=='/v1/lease')reply(404,[]);
+$path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
+if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);
 try {
  $body=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+ if($path==='/v1/activate'){
+  if(!is_array($body)||array_keys($body)!==['code']||!is_string($body['code']))reply(400,['error'=>'Invalid request']);
+  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  reply(200,(new ActivationService($db))->redeem($body['code']));
+ }
  if(!is_array($body)||array_keys($body)!==['seat']||!is_string($body['seat']))reply(400,['error'=>'Invalid request']);
  $auth=$_SERVER['HTTP_AUTHORIZATION']??'';
  if(!preg_match('/^Bearer ([a-f0-9]{64})$/D',$auth,$m))reply(401,[]);
