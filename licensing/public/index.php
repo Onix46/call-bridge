@@ -2,11 +2,13 @@
 declare(strict_types=1);
 require __DIR__.'/../src/LeaseService.php';
 require __DIR__.'/../src/ActivationService.php';
-header('Content-Type: application/json');
+
 header('Cache-Control: no-store');
 function reply(int $status,array $body): never {http_response_code($status);echo json_encode($body);exit;}
 if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['error'=>'HTTPS required']);
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
+if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
+header('Content-Type: application/json');
 if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);

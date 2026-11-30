@@ -28,3 +28,9 @@ jobs:
         with:
           name: call-bridge-debug
           path: android/app/build/outputs/apk/debug/*.apk
+
+  php-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
