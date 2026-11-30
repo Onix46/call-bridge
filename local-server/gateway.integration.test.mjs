@@ -7,7 +7,7 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  const config={phones:[p1,p2],workstations:[w1,w2,w3],routes:[{phone:'p1',workstation:'w1'},{phone:'p1',workstation:'w2'},{phone:'p2',workstation:'w1'}]};
  await writeFile(join(dir,'local-config.json'),JSON.stringify(config));
  const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Clients');sheet.addRow(['phone','name','company','note','manager']);sheet.addRow(['89000000000','Demo','Demo company','Test','Manager']);await book.xlsx.writeFile(join(dir,'clients.xlsx'));
- const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{cwd:dir,env:{...process.env,CALL_BRIDGE_BIND:'127.0.0.1',CALL_BRIDGE_TLS_CERT:'',CALL_BRIDGE_TLS_KEY:''},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{cwd:dir,env:{...process.env,CALL_BRIDGE_UNSAFE_TEST_ONLY:'1',CALL_BRIDGE_BIND:'127.0.0.1',CALL_BRIDGE_TLS_CERT:'',CALL_BRIDGE_TLS_KEY:''},stdio:['ignore','pipe','pipe']});
  const clients=[];let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
  t.after(async()=>{for(const s of clients)s.terminate();if(child.exitCode===null){const ended=once(child,'exit');child.kill();await ended;}await rm(dir,{recursive:true,force:true});});
  await until(()=>output.includes('127.0.0.1:8766/#'));const secret=output.match(/8766\/#([a-f0-9]{64})/)[1];
