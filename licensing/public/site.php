@@ -26,6 +26,19 @@ function page(string $title,string $content):never {
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $method=$_SERVER['REQUEST_METHOD'];
 if(in_array($path,['/verify-email','/resend-verification','/forgot-password','/reset-password'],true)){require __DIR__.'/../src/account-security-page.php';exit;}
+if($path==='/device'){
+ if(getenv('CB_DEVICE_ACTIVATION_ENABLED')!=='1'){http_response_code(404);page('Не найдено','<h1>Функция отключена</h1>');}
+ $request=$method==='POST'?($_POST['id']??''):($_GET['id']??'');
+ if(!is_string($request)||!preg_match('/^[a-f0-9]{64}$/D',$request)){http_response_code(400);page('Ошибка','<h1>Неверный запрос подключения</h1>');}
+ if(!isset($_SESSION['account'])){$_SESSION['device_return']=$request;go('/login');}
+ $id=requireAccount();
+ if($method==='POST'){
+  if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1>');}
+  try{(new DeviceActivation(db()))->approve($request,$id);page('Подключение','<h1>Подключение подтверждено</h1><p>Вернитесь в Call Bridge Server. Можно закрыть вкладку.</p>');}catch(Throwable $e){page('Ошибка','<h1>Не удалось подтвердить подключение</h1><p>Проверьте подписку, email и срок действия запроса.</p>');}
+ }
+ if($method!=='GET'){http_response_code(405);exit;}
+ page('Подключение','<h1>Подключить Call Bridge Server?</h1><p>Подтверждайте только запрос, который вы сами начали в локальной программе. Сверьте последние 8 символов: <strong>'.h(substr($request,-8)).'</strong>.</p><form method="post" action="/device">'.csrf().'<input type="hidden" name="id" value="'.h($request).'"><button class="btn">Подтвердить подключение</button></form>');
+}
 if($path==='/account/billing'){require __DIR__.'/../src/billing-page.php';exit;}
 if($path==='/owner'){require __DIR__.'/../src/owner-page.php';exit;}
 $error='';$code=null;
@@ -49,7 +62,7 @@ try{
     $id=$row['id'];
    }
    $state=$security->state($id);if($path==='/register'){try{sendAccountMail($email,'verify',$security->issue($id,'verify'));}catch(Throwable $e){}}
-   session_regenerate_id(true);$_SESSION=['account'=>$id,'session_version'=>(int)$state['session_version'],'csrf'=>bin2hex(random_bytes(32))];go('/account');
+   $deviceReturn=$_SESSION['device_return']??null;session_regenerate_id(true);$_SESSION=['account'=>$id,'session_version'=>(int)$state['session_version'],'csrf'=>bin2hex(random_bytes(32))];if(is_string($deviceReturn)&&preg_match('/^[a-f0-9]{64}$/D',$deviceReturn))go('/device?id='.$deviceReturn);go('/account');
   }
   if($path==='/logout'){$_SESSION=[];session_destroy();setcookie(session_name(),'', ['expires'=>time()-3600,'path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Lax']);go('/');}
   if($path==='/account/code'){
@@ -67,7 +80,7 @@ try{
 catch(Throwable $e){$error='Операция не выполнена. Проверьте данные или повторите позднее.';if($path==='/account/code')$path='/account';}
 $notice=$error!==''?'<p class="notice" role="alert">'.h($error).'</p>':'';
 if($path==='/'){
- page('Звонки в браузере','<section class="hero"><div><p class="eyebrow">ANDROID · CHROME · EDGE</p><h1>Знайте, кто звонит, ещё до ответа.</h1><p>Обычная SIM-карта, несколько телефонов, любой разрешённый менеджер. Поиск клиента в вашей локальной базе.</p><a class="btn" href="/register">Создать аккаунт</a><p class="muted">Продукт в разработке. Продажи пока не открыты.</p></div><aside class="demo"><p class="eyebrow">ВХОДЯЩИЙ ЗВОНОК · ПРИМЕР</p><h2>+7 (900) 000-00-00</h2><p>Общий телефон отдела продаж</p><strong>Клиент из вашей базы</strong><p>Ответственный менеджер: Александр</p><small>Данные хранятся в компании</small></aside></section><section id="features"><h2>Для бизнеса без смены телефонии</h2><div class="grid"><article><h3>Обычные SIM-карты</h3><p>Не требуется переход на IP-телефонию.</p></article><article><h3>Гибкое распределение</h3><p>Один телефон на несколько рабочих мест или несколько телефонов на одно.</p></article><article><h3>Локальные данные</h3><p>Номера звонящих, Excel и CRM не передаются нашему серверу.</p></article></div></section><section id="pricing"><h2>Оплата за рабочие места</h2><p>Один аккаунт компании. Количество телефонов не ограничено лицензией. Тарифы будут опубликованы после тестирования.</p></section>');
+ page('Звонки в браузере','<section class="hero"><div><p class="eyebrow">ANDROID · CHROME · EDGE · ЯНДЕКС БРАУЗЕР</p><h1>Знайте, кто звонит, ещё до ответа.</h1><p>Обычная SIM-карта, несколько телефонов, любой разрешённый менеджер. Поиск клиента в вашей локальной базе.</p><a class="btn" href="/register">Создать аккаунт</a><p class="muted">Продукт в разработке. Продажи пока не открыты.</p></div><aside class="demo"><p class="eyebrow">ВХОДЯЩИЙ ЗВОНОК · ПРИМЕР</p><h2>+7 (900) 000-00-00</h2><p>Общий телефон отдела продаж</p><strong>Клиент из вашей базы</strong><p>Ответственный менеджер: Александр</p><small>Данные хранятся в компании</small></aside></section><section id="features"><h2>Для бизнеса без смены телефонии</h2><div class="grid"><article><h3>Обычные SIM-карты</h3><p>Не требуется переход на IP-телефонию.</p></article><article><h3>Гибкое распределение</h3><p>Один телефон на несколько рабочих мест или несколько телефонов на одно.</p></article><article><h3>Локальные данные</h3><p>Номера звонящих, Excel и CRM не передаются нашему серверу.</p></article></div></section><section id="pricing"><h2>Оплата за рабочие места</h2><p>Один аккаунт компании. Количество телефонов не ограничено лицензией. Тарифы будут опубликованы после тестирования.</p></section>');
 }
 if(in_array($path,['/login','/register'],true)){
  $register=$path==='/register';$title=$register?'Регистрация':'Вход';

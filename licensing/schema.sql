@@ -116,3 +116,13 @@ CREATE TABLE IF NOT EXISTS billing_events (
  UNIQUE(provider,payment_id),
  FOREIGN KEY(order_id) REFERENCES billing_orders(id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS device_activation (
+ id CHAR(64) PRIMARY KEY,
+ challenge CHAR(64) NOT NULL,
+ account_id CHAR(36) NULL,
+ expires_at BIGINT UNSIGNED NOT NULL,
+ used_at BIGINT UNSIGNED NULL,
+ INDEX(expires_at),
+ FOREIGN KEY(account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
