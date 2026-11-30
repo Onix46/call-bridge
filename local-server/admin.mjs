@@ -1,4 +1,6 @@
 import http from 'node:http';
+import QRCode from 'qrcode';
+import {phoneInvite} from './invite.mjs';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
@@ -10,7 +12,7 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
  const js=readFileSync(new URL('./admin.js',import.meta.url),'utf8');
  const app=http.createServer(async(req,res)=>{
- const send=(code,data,type='application/json')=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer'});res.end(type==='application/json'?JSON.stringify(data):data);};
+ const send=(code,data,type='application/json')=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer'});res.end(type==='application/json'?JSON.stringify(data):data);};
  if(req.headers.host!=='127.0.0.1:8766')return send(403,{});
  if(req.method==='GET'&&req.url==='/')return send(200,html,'text/html; charset=utf-8');
  if(req.method==='GET'&&req.url==='/admin.js')return send(200,js,'text/javascript; charset=utf-8');
@@ -29,6 +31,13 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  activating=true;try{return send(200,await license.activate(action.code));}finally{activating=false;}
  }
  if(req.url==='/config')return send(200,getConfig());
+ if(req.url==='/phone-qr'){
+ const s=license.setup();if(!s.secure||s.localOnly)throw Error('Сначала настройте защищенную сеть');
+ if(!s.addresses.includes(action.address))throw Error('Выберите локальный адрес шлюза');
+ const device=getConfig().phones.find(d=>d.id===action.id);const {code}=pairing.issue('phones',device);
+ const qr=await QRCode.toDataURL(phoneInvite(action.address,code),{width:300,margin:4,errorCorrectionLevel:'M'});
+ return send(200,{qr,expiresIn:300});
+ }
  if(req.url==='/pair-code'){
  if(!['phones','workstations'].includes(action.kind))return send(400,{});
  return send(200,pairing.issue(action.kind,getConfig()[action.kind].find(d=>d.id===action.id)));

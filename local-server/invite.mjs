@@ -1,0 +1,1 @@
+export function phoneInvite(address,code){const u=new URL(address);if(u.protocol!=='https:'||!u.hostname||u.username||u.password||u.search||u.hash||u.pathname!=='/'||! /^[a-f0-9]{32}$/.test(code))throw Error('Некорректное приглашение');return JSON.stringify({v:1,kind:'phones',address:u.origin,code});}
