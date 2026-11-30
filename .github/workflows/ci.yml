@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node --test extension/widget.test.mjs
+      - run: node --test extension/widget.test.mjs scripts/crx3.test.mjs
       - run: |
           mkdir widget-package
           cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/icon.png widget-package/
@@ -29,6 +29,16 @@ jobs:
         with:
           name: call-bridge-widget
           path: widget-package/
+          if-no-files-found: error
+      - name: Build test CRX3
+        run: |
+          (cd widget-package && zip -q ../widget.zip *)
+          mkdir widget-crx
+          node scripts/crx3.mjs widget.zip widget-crx/CallBridge-Widget-test.crx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-widget-crx-test
+          path: widget-crx/
           if-no-files-found: error
   android:
     runs-on: ubuntu-latest
