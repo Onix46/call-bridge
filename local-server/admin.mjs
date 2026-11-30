@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
 import {sameToken} from './routing.mjs';
-export function startAdmin(getConfig,applyConfig,reloadExcel){
+export function startAdmin(getConfig,applyConfig,reloadExcel,pairing){
  const secret=randomBytes(32).toString('hex');
  const origin='http://127.0.0.1:8766';
  const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
@@ -18,6 +18,10 @@ export function startAdmin(getConfig,applyConfig,reloadExcel){
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
  if(req.url==='/config')return send(200,getConfig());
+ if(req.url==='/pair-code'){
+ if(!['phones','workstations'].includes(action.kind))return send(400,{});
+ return send(200,pairing.issue(action.kind,getConfig()[action.kind].find(d=>d.id===action.id)));
+ }
  if(req.url==='/change'){
  const next=changeConfig(getConfig(),action);
  writeFileSync('local-config.json.tmp',JSON.stringify(next,null,2),{mode:0o600});renameSync('local-config.json.tmp','local-config.json');applyConfig(next);return send(200,next);

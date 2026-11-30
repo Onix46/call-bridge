@@ -2,6 +2,7 @@ import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import ExcelJS from 'exceljs';
+import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,normalize,validate} from './routing.mjs';
 let config=validate(JSON.parse(readFileSync('local-config.json','utf8')));
@@ -15,8 +16,13 @@ customers=next;return customers.size;}
 await reloadExcel();
 const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
 const seen=new Map();
+const pairing=pairingStore();
 const {server,bind,secure}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
+ if(req.method==='POST'&&req.url==='/pair'){
+ if(!req.socket.encrypted&& !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return reply(403,{});
+ try{let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>1024)return reply(413,{});}const p=JSON.parse(raw);const result=pairing.consume(p.code,p.kind,config);return result?reply(200,result):reply(403,{error:'Invalid or expired code'});}catch{return reply(400,{});}
+ }
  if(req.method!=='POST'||req.url!=='/call')return reply(404,{});
  const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
  if(!source)return reply(401,{});
@@ -48,4 +54,4 @@ server.on('upgrade',(req,socket,head)=>{
 });
 server.listen(8765,bind,()=>console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only')));
 
-startAdmin(()=>config,next=>{config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel);
+startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing);
