@@ -36,3 +36,5 @@ jobs:
       - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
 
       - run: php licensing/tests/totp.php
+
+      - run: php licensing/tests/billing.php

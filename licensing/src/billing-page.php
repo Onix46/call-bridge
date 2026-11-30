@@ -1,0 +1,23 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/BillingService.php';
+$id=requireAccount();$pdo=db();$billing=new BillingService($pdo);
+if(!(new AuthSecurity($pdo))->state($id)['verified_at']){http_response_code(403);page('Подписка','<h1>Подтвердите email</h1>');}
+$error='';
+if($method==='POST'){
+ if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1>');}
+ try{
+  $seats=filter_var($_POST['seats']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000]]);
+  $periods=filter_var($_POST['periods']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>12]]);
+  if($seats===false||$periods===false)throw new DomainException('Проверьте параметры.');
+  $billing->create($id,uuid(),$seats,$periods);go('/account/billing');
+ }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){$error='Заказ не создан. Повторите позднее.';}
+}elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
+$unit=(int)$pdo->query('SELECT monthly_price_kopecks FROM tariff_settings WHERE id=1')->fetchColumn();
+$fmt=fn(int $n)=>number_format($n/100,2,',',' ').' ₽';
+$html='<h1>Подписка и заказы</h1><p><a href="/account">Вернуться в кабинет</a></p><p class="notice">Тестовый режим. Реальные платежи не принимаются. Один расчётный период — 30 дней.</p>';
+if($error!=='')$html.='<p class="notice">'.h($error).'</p>';
+if(getenv('CB_BILLING_TEST_ENABLED')==='1'&&$unit>0)$html.='<section><h2>Создать тестовый заказ</h2><p>Цена за место: '.h($fmt($unit)).' за 30 дней.</p><p>При активной подписке пока можно продлить только текущий лимит.</p><form method="post" action="/account/billing">'.csrf().'<label>Рабочих мест<input type="number" name="seats" min="1" max="1000" value="1" required></label><label>Периодов по 30 дней<input type="number" name="periods" min="1" max="12" value="1" required></label><button>Создать тестовый заказ</button></form></section>';
+$html.='<section><h2>История заказов</h2>';
+foreach($billing->history($id) as $o){$status=match($o['status']){'paid'=>'Подтверждён (тест)','review'=>'Требует проверки','cancelled'=>'Отменён',default=>(int)$o['expires_at']<=time()?'Истёк':'Ожидает подтверждения'};$html.='<article><strong>'.h($fmt((int)$o['amount_kopecks'])).'</strong><p>'.(int)$o['seats'].' мест · '.(int)$o['periods'].' периодов · '.h($status).'</p><small>'.h($o['id']).'</small></article>';}
+page('Подписка',$html.'</section>');
