@@ -1,12 +1,124 @@
 package ru.callbridge.app;
-import android.app.*;import android.app.role.RoleManager;import android.os.Bundle;import android.widget.*;import android.content.*;import android.text.InputType;
+import android.app.*;
+import android.app.role.RoleManager;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.widget.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
 public class MainActivity extends Activity {
- private EditText scanUrl,scanCode;
+ private SharedPreferences prefs;
+ private LinearLayout root,setup,advanced,working;
+ private TextView status,roleStatus,contactsStatus;
+ private EditText url,code;
+ private Button scan,connect,find,check,disconnect;
  private LocalDiscovery discovery;
- @Override protected void onDestroy(){if(discovery!=null)discovery.cancel();super.onDestroy();}
- private void findServer(Button b){b.setEnabled(false);b.setText("Поиск сервера…");discovery=new LocalDiscovery(this);discovery.start(addresses->{if(isFinishing()||isDestroyed())return;b.setEnabled(true);b.setText("Найти сервер");if(addresses.isEmpty()){Toast.makeText(this,"Сервер не найден. Проверьте Wi-Fi и включение поиска на сервере или используйте QR-код.",1).show();return;}String[] choices=addresses.toArray(new String[0]);new AlertDialog.Builder(this).setTitle("Найденные серверы").setItems(choices,(dialog,which)->{String address=choices[which];b.setEnabled(false);new Thread(()->{boolean ok=false;javax.net.ssl.HttpsURLConnection c=null;try{c=(javax.net.ssl.HttpsURLConnection)new java.net.URL(address+"/health").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);if(c.getResponseCode()==200){try(var in=c.getInputStream()){java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();byte[] chunk=new byte[512];int n;while((n=in.read(chunk))!=-1){buf.write(chunk,0,n);if(buf.size()>1024)throw new Exception();}byte[] data=buf.toByteArray();if(data.length<=1024){var j=new org.json.JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));ok="call-bridge".equals(j.optString("service"))&&j.optInt("version")==1;}}}}catch(Exception e){}finally{if(c!=null)c.disconnect();}final boolean verified=ok;runOnUiThread(()->{if(isFinishing()||isDestroyed())return;b.setEnabled(true);if(!verified){Toast.makeText(this,"Не удалось проверить HTTPS сервера. Используйте доверенный сертификат.",1).show();return;}scanUrl.setText(address);scanCode.setText("");Toast.makeText(this,"Сервер доступен. Введите новый код подключения или отсканируйте QR.",1).show();});}).start();}).setNegativeButton("Отмена",null).show();});}
-
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=789)return;if(result!=RESULT_OK||data==null)return;try{String raw=data.getStringExtra("SCAN_RESULT");if(raw==null||raw.length()>2048)throw new Exception();org.json.JSONObject j=new org.json.JSONObject(raw);if(j.getInt("v")!=1||!j.getString("kind").equals("phones"))throw new Exception();String a=j.getString("address"),c=j.getString("code");java.net.URI u=new java.net.URI(a);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!(u.getPath().isEmpty()||u.getPath().equals("/"))||!c.matches("[a-f0-9]{32}"))throw new Exception();scanUrl.setText(a);scanCode.setText(c);Toast.makeText(this,"Проверьте адрес сервера и нажмите Подключить",1).show();}catch(Exception e){Toast.makeText(this,"Некорректный QR-код Call Bridge",1).show();}}
-
- public void onCreate(Bundle b){super.onCreate(b);var p=getSharedPreferences("settings",0);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(30,60,30,30);setContentView(l);TextView info=new TextView(this);info.setText("Call Bridge — тестовая версия. Только изолированная локальная сеть, без реальных клиентских данных.");l.addView(info);EditText url=new EditText(this);url.setHint("https://192.168.1.10:8765");url.setText(p.getString("url",""));l.addView(url);EditText token=new EditText(this);token.setHint("Одноразовый код подключения");token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setText("");l.addView(token);scanUrl=url;scanCode=token;Button find=new Button(this);find.setText("Найти сервер");l.addView(find);find.setOnClickListener(v->findServer(find));Button scan=new Button(this);scan.setText("Подключить по QR-коду");l.addView(scan);scan.setOnClickListener(v->{Intent i=new Intent(this,com.journeyapps.barcodescanner.CaptureActivity.class);i.setAction("com.google.zxing.client.android.SCAN");i.putExtra("SCAN_FORMATS","QR_CODE");i.putExtra("BEEP_ENABLED",false);startActivityForResult(i,789);});Button save=new Button(this);save.setText("Подключить");l.addView(save);save.setOnClickListener(v->{String address=url.getText().toString().trim().replaceAll("/+$","");if(!address.matches("https://[^/ @?#]+")){Toast.makeText(this,"Проверьте адрес",0).show();return;}String code=token.getText().toString().trim();if(!code.matches("[a-f0-9]{32}")){Toast.makeText(this,"Введите одноразовый код подключения",0).show();return;}save.setEnabled(false);new Thread(()->{java.net.HttpURLConnection c=null;try{c=(java.net.HttpURLConnection)new java.net.URL(address+"/pair").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);org.json.JSONObject body=new org.json.JSONObject();body.put("kind","phones");body.put("code",code);try(var out=c.getOutputStream()){out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}if(c.getResponseCode()!=200)throw new Exception();String response;try(var in=c.getInputStream()){java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();byte[] block=new byte[1024];int count;while((count=in.read(block))!=-1){buf.write(block,0,count);if(buf.size()>4096)throw new Exception();}response=buf.toString("UTF-8");}String key=new org.json.JSONObject(response).getString("token");if(!key.matches("[a-f0-9]{64}"))throw new Exception();p.edit().putString("url",address).putString("token",key).apply();runOnUiThread(()->{token.setText("");Toast.makeText(this,"Подключено",0).show();});}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Ошибка подключения: адрес, сертификат или код",1).show());}finally{if(c!=null)c.disconnect();runOnUiThread(()->save.setEnabled(true));}}).start();});Button role=new Button(this);role.setText("Разрешить определение звонков");l.addView(role);role.setOnClickListener(v->{RoleManager r=getSystemService(RoleManager.class);if(r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)&&!r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING))startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),1);else Toast.makeText(this,"Проверьте роль в настройках Android",0).show();});Button contacts=new Button(this);contacts.setText("Разрешить доступ к контактам");l.addView(contacts);contacts.setOnClickListener(v->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},2));Button test=new Button(this);test.setText("Тестовый звонок");l.addView(test);test.setOnClickListener(v->Delivery.enqueue(this,"+79000000000"));}
+ private boolean busy=false;
+ private int generation=0;
+ private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+ private boolean alive(){return !isFinishing()&&!isDestroyed();}
+ private boolean paired(){return prefs.getString("token","").matches("[a-f0-9]{64}")&&prefs.getString("url","").startsWith("https://");}
+ private TextView text(LinearLayout parent,String value,int size,boolean bold){
+  TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(Color.rgb(28,36,49));if(bold)t.setTypeface(null,Typeface.BOLD);
+  t.setPadding(0,dp(6),0,dp(8));parent.addView(t);return t;
+ }
+ private LinearLayout section(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(0,dp(10),0,dp(10));root.addView(l);return l;}
+ private Button button(LinearLayout parent,String label,boolean primary,Runnable action){
+  Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setTextColor(primary?Color.WHITE:Color.rgb(37,76,151));
+  GradientDrawable bg=new GradientDrawable();bg.setColor(primary?Color.rgb(37,99,235):Color.rgb(235,241,251));bg.setCornerRadius(dp(10));b.setBackground(bg);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(6),0,dp(6));parent.addView(b,lp);b.setOnClickListener(v->action.run());return b;
+ }
+ private void message(String s){status.setText(s);}
+ private void setBusy(boolean b){busy=b;for(Button x:new Button[]{scan,connect,find,check,disconnect})if(x!=null)x.setEnabled(!b);}
+ private void refresh(){
+  boolean p=paired();setup.setVisibility(p?View.GONE:View.VISIBLE);working.setVisibility(p?View.VISIBLE:View.GONE);
+  RoleManager r=getSystemService(RoleManager.class);
+  roleStatus.setText(r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)?"Определение звонков: разрешено":"Определение звонков: требуется разрешение");
+  contactsStatus.setText(checkSelfPermission(android.Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED?"Контакты: доступ разрешён":"Контакты: доступ не предоставлен (необязательно)");
+ }
+ @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null)refresh();}
+ @Override protected void onDestroy(){generation++;if(discovery!=null)discovery.cancel();super.onDestroy();}
+ private static String validAddress(String raw)throws Exception{
+  URI u=new URI(raw.trim());
+  if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!(u.getPath().isEmpty()||u.getPath().equals("/"))||u.getPort()==0||u.getPort()>65535)throw new Exception();
+  return u.getScheme()+"://"+u.getRawAuthority();
+ }
+ private static JSONObject response(HttpsURLConnection c,int limit)throws Exception{
+  if(c.getResponseCode()!=200)throw new Exception("HTTP "+c.getResponseCode());
+  try(var in=c.getInputStream()){java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();byte[] chunk=new byte[512];int n;while((n=in.read(chunk))!=-1){buf.write(chunk,0,n);if(buf.size()>limit)throw new Exception();}return new JSONObject(buf.toString("UTF-8"));}
+ }
+ private static HttpsURLConnection open(String address,String path)throws Exception{
+  HttpsURLConnection c=(HttpsURLConnection)new URL(address+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);c.setUseCaches(false);return c;
+ }
+ private void verifyServer(String address,boolean discovered){
+  if(busy)return;setBusy(true);int g=++generation;message("Проверяем защищённое соединение…");
+  new Thread(()->{boolean ok=false;HttpsURLConnection c=null;try{c=open(validAddress(address),"/health");JSONObject j=response(c,1024);ok="call-bridge".equals(j.optString("service"))&&j.optInt("version")==1;}catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+   final boolean result=ok;runOnUiThread(()->{if(!alive()||g!=generation)return;setBusy(false);if(result&&discovered){url.setText(address);code.setText("");advanced.setVisibility(View.VISIBLE);}message(result?(discovered?"Сервер доступен. Отсканируйте QR-код или введите приглашение.":"Сервер доступен по HTTPS. Для проверки доставки используйте тестовый звонок."):"Сервер недоступен или сертификат не подтверждён. Проверьте Wi-Fi и доверие к сертификату.");});
+  }).start();
+ }
+ private void findServer(){
+  if(busy)return;setBusy(true);message("Поиск сервера…");discovery=new LocalDiscovery(this);
+  discovery.start(addresses->{if(!alive())return;setBusy(false);if(addresses.isEmpty()){message("Сервер не найден. Используйте QR-код или проверьте Wi-Fi.");return;}
+   String[] choices=addresses.toArray(new String[0]);new AlertDialog.Builder(this).setTitle("Найденные серверы").setItems(choices,(d,i)->verifyServer(choices[i],true)).setNegativeButton("Отмена",null).show();
+  });
+ }
+ private void scanQr(){
+  if(busy)return;
+  Intent i=new Intent(this,com.journeyapps.barcodescanner.CaptureActivity.class);i.setAction("com.google.zxing.client.android.SCAN");i.putExtra("SCAN_FORMATS","QR_CODE");i.putExtra("BEEP_ENABLED",false);startActivityForResult(i,789);
+ }
+ @Override protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);refresh();
+  if(request!=789||result!=RESULT_OK||data==null||busy)return;
+  try{String raw=data.getStringExtra("SCAN_RESULT");if(raw==null||raw.length()>2048)throw new Exception();
+   JSONObject j=new JSONObject(raw);if(j.getInt("v")!=1||!"phones".equals(j.getString("kind")))throw new Exception();
+   String address=validAddress(j.getString("address")),invitation=j.getString("code");if(!invitation.matches("[a-f0-9]{32}"))throw new Exception();
+   new AlertDialog.Builder(this).setTitle("Подключить телефон?").setMessage("Локальный сервер: "+address).setPositiveButton("Подключить",(d,i)->pair(address,invitation)).setNegativeButton("Отмена",null).show();
+  }catch(Exception e){message("Некорректный QR-код Call Bridge.");}
+ }
+ private void pair(String raw,String invitation){
+  if(busy||paired())return;
+  final String address;
+  try{address=validAddress(raw);if(!invitation.matches("[a-f0-9]{32}"))throw new Exception();}catch(Exception e){message("Проверьте адрес и одноразовый код.");return;}
+  setBusy(true);int g=++generation;message("Подключение телефона…");
+  new Thread(()->{HttpsURLConnection c=null;String key=null;try{
+   c=open(address,"/pair");c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
+   JSONObject body=new JSONObject();body.put("kind","phones");body.put("code",invitation);
+   try(var out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
+   String k=response(c,4096).getString("token");if(k.matches("[a-f0-9]{64}"))key=k;
+  }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+   final String received=key;
+   // Persist successful pairing even if Android recreates the activity during the request.
+   if(received!=null)prefs.edit().putString("url",address).putString("token",received).apply();
+   runOnUiThread(()->{if(!alive()||g!=generation)return;setBusy(false);if(received!=null){code.setText("");url.setText("");advanced.setVisibility(View.GONE);refresh();message("Телефон привязан. Разрешите определение звонков.");}else message("Подключение не выполнено. Проверьте сертификат и срок действия приглашения.");});
+  }).start();
+ }
+ @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);refresh();}
+ @Override public void onCreate(Bundle b){
+  super.onCreate(b);prefs=getSharedPreferences("settings",0);getWindow().setStatusBarColor(Color.rgb(245,247,251));getWindow().setNavigationBarColor(Color.rgb(245,247,251));getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(22),dp(28),dp(22),dp(22));root.setBackgroundColor(Color.rgb(245,247,251));scroll.addView(root);setContentView(scroll);
+  text(root,"Call Bridge",28,true);text(root,"Подключение телефона · тестовая версия",14,false);
+  status=text(root,paired()?"Телефон привязан. Проверьте соединение.":"Подключите телефон к серверу организации.",15,true);
+  setup=section();text(setup,"1. Подключение",20,true);text(setup,"Откройте QR-код телефона в локальной панели Call Bridge Server.",15,false);
+  scan=button(setup,"Сканировать QR-код",true,this::scanQr);
+  advanced=new LinearLayout(this);advanced.setOrientation(1);advanced.setVisibility(View.GONE);
+  button(setup,"Другие способы подключения",false,()->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));setup.addView(advanced);
+  url=new EditText(this);url.setSingleLine(true);url.setHint("https://192.168.1.10:8765");url.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);advanced.addView(url);
+  code=new EditText(this);code.setSingleLine(true);code.setHint("Одноразовый код");code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);advanced.addView(code);
+  find=button(advanced,"Найти сервер",false,this::findServer);connect=button(advanced,"Подключиться",true,()->pair(url.getText().toString(),code.getText().toString().trim()));
+  working=section();text(working,"Ваш телефон",20,true);check=button(working,"Проверить соединение",false,()->verifyServer(prefs.getString("url",""),false));
+  button(working,"Отправить тестовый звонок",true,()->{if(!busy&&paired()){Delivery.enqueue(this,"+79000000000");message("Тестовое событие поставлено в очередь. Проверьте виджет.");}});
+  disconnect=button(working,"Отключить телефон",false,()->{if(busy)return;new AlertDialog.Builder(this).setTitle("Отключить телефон?").setMessage("Для повторного подключения понадобится новое приглашение.").setPositiveButton("Отключить",(d,i)->{generation++;prefs.edit().remove("url").remove("token").apply();refresh();message("Телефон отключён на этом устройстве.");}).setNegativeButton("Отмена",null).show();});
+  LinearLayout permissions=section();text(permissions,"2. Разрешения Android",20,true);roleStatus=text(permissions,"",14,false);
+  button(permissions,"Разрешить определение звонков",true,()->{RoleManager r=getSystemService(RoleManager.class);if(r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)&&!r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING))startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),1);else refresh();});
+  contactsStatus=text(permissions,"",14,false);button(permissions,"Разрешить доступ к контактам",false,()->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},2));
+  text(root,"Звонки остаются обычными SIM-звонками. Рабочие данные передаются только локальному серверу.",13,false);refresh();
+ }
 }
