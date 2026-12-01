@@ -11,10 +11,8 @@ if($ips.Count -gt 1){if(![int]::TryParse((Read-Host 'Выберите номер
 $ip=$ips[$choice-1]
 Write-Host "Локальный сервер: https://$($ip):8765"
 if(!(Test-Path (Join-Path $data 'tls-cert.pem')) -and !(Test-Path (Join-Path $data 'tls-key.pem'))){
- $pwsh=Get-Command pwsh.exe -ErrorAction SilentlyContinue
- if(!$pwsh){Write-Host 'Для автоматического создания сертификата пока требуется PowerShell 7. Можно использовать сертификат вашей организации.';return}
  if((Read-Host 'Создать локальный сертификат? Введите ДА') -cne 'ДА'){return}
- & $pwsh.Source -NoProfile -File (Join-Path $PSScriptRoot 'New-LocalCertificate.ps1') -Address $ip -Data $data
+ & (Join-Path $PSScriptRoot 'runtime\node.exe') (Join-Path $PSScriptRoot 'local-server\local-certificate.mjs') $data $ip
  if($LASTEXITCODE -ne 0){throw 'Сертификат не создан.'}
 }
 $node=Join-Path $PSScriptRoot 'runtime\node.exe'
