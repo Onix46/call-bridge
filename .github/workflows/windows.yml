@@ -50,7 +50,7 @@ jobs:
           Copy-Item "$runtime/node.exe" windows/stage/runtime/node.exe
           Copy-Item "$runtime/LICENSE" windows/stage/runtime/LICENSE.txt
           if (!(Test-Path windows/stage/runtime/LICENSE.txt)) { throw 'Missing bundled license' }
-          Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js -Destination windows/stage/local-server
+          Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js,local-server/*.css -Destination windows/stage/local-server
           Remove-Item windows/stage/local-server/*.test.mjs
           if (Test-Path windows/approved-authority.json) {
             node scripts/bundle-authority.mjs windows/approved-authority.json windows/stage/local-server/bundled-authority.json

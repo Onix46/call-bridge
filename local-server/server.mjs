@@ -5,28 +5,23 @@ import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
-import ExcelJS from 'exceljs';
+import {clientDirectory} from './clients.mjs';
 import {activate,loadAuthority,saveActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
-import {authenticate,recipients,normalize,validate} from './routing.mjs';
+import {authenticate,recipients,validate} from './routing.mjs';
 let config=validate(JSON.parse(readFileSync('local-config.json','utf8')));
 let licensing=existsSync('license-config.json')?createLicenseClient(JSON.parse(readFileSync('license-config.json','utf8'))):null;
 const development=process.env.CALL_BRIDGE_UNSAFE_TEST_ONLY==='1'&&['127.0.0.1','::1'].includes(process.env.CALL_BRIDGE_BIND||'127.0.0.1');
 const canDeliver=id=>licensing?licensing.valid(id):development;
-let customers=new Map();
-async function reloadExcel(){const next=new Map();
-if(existsSync('clients.xlsx')){
- const book=new ExcelJS.Workbook();await book.xlsx.readFile('clients.xlsx');
- book.worksheets[0]?.eachRow((row,i)=>{if(i===1)return;const n=normalize(row.getCell(1).text);if(!n)return;const item={name:row.getCell(2).text,company:row.getCell(3).text,note:row.getCell(4).text,manager:row.getCell(5).text};next.set(n,[...(next.get(n)||[]),item]);});
-}
-customers=next;return customers.size;}
-await reloadExcel();
+const clients = clientDirectory();
+try { await clients.reload(); }
+catch (error) { console.warn(error.message); }
 const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
 const seen=new Map();
 const pairing=pairingStore();
-const {server,bind,secure,tlsStatus}=createTransport(async(req,res)=>{
+const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
  if(req.method==='GET'&&req.url==='/health'){
  if(!req.socket.encrypted)return reply(404,{});
@@ -47,7 +42,7 @@ const {server,bind,secure,tlsStatus}=createTransport(async(req,res)=>{
  for(const [key,t] of seen)if(Date.now()-t>120000)seen.delete(key);
  if(seen.has(id))return reply(200,{duplicate:true});
  seen.set(id,Date.now());
- const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:customers.get(normalize(p.phone))||[]};
+ const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:clients.lookup(p.phone)};
  const allowed=new Set(recipients(config,source.id));
  for(const c of sockets.clients)if(c.readyState===WebSocket.OPEN&&allowed.has(c.workstation)&&canDeliver(c.workstation))c.send(JSON.stringify(event));
  return reply(200,{ok:true});
@@ -76,8 +71,9 @@ server.listen(8765,bind,()=>{
 
 let deviceFlow=null;
 function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}
-startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},reloadExcel,pairing,{
- setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:existsSync('clients.xlsx')});const tls=tlsStatus(s.addresses);return {...s,addresses:tls.addresses,tls,discovery:discoveryRecord(secure,tls.addresses)};},
+startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},clients,pairing,{
+ setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:clients.status().loaded});const tls=tlsStatus(s.addresses);return {...s,addresses:tls.addresses,tls,excel:clients.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,discovery:discoveryRecord(secure,tls.addresses)};},
+ trustCertificate,
  status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},

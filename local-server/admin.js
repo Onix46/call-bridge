@@ -1,43 +1,391 @@
-const $=id=>document.getElementById(id);const secret=location.hash.slice(1);history.replaceState(null,'',location.pathname);let config;
-async function api(path,data={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+secret},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка');return j;}
-const msg=s=>$('message').textContent=s;
-function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
-function button(text,fn){const b=node('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(e=>msg(e.message));return b;}
-async function change(a){config=await api('/change',a);render();msg('Сохранено');}
-function render(){for(const kind of ['phones','workstations']){const root=$(kind);root.replaceChildren();for(const d of config[kind]){const p=node('p');p.append(node('strong',d.name+' — '+(d.enabled===false?'отключено':'активно')),button('Код подключения',async()=>{const r=await api('/pair-code',{kind,id:d.id});prompt('Одноразовый код, действует 5 минут',r.code);}),button('Переименовать',()=>{const name=prompt('Название',d.name);if(name!==null)return change({op:'rename',kind,id:d.id,name});}),button(d.enabled===false?'Включить':'Отключить',()=>change({op:'toggle',kind,id:d.id})),button('Сменить ключ',()=>{if(confirm('Старый ключ перестанет работать.'))return change({op:'rotate',kind,id:d.id});}),button('Удалить',()=>{if(confirm('Удалить устройство?'))return change({op:'delete',kind,id:d.id});}));if(kind==='phones')p.append(button('Подключить по QR',()=>openPhoneQr(d.id)));else p.append(button('Пригласить сотрудника',()=>openSeatInvite(d.id)));root.append(p);}}
- const t=node('table'),head=node('tr');head.append(node('th','Телефон / место'));for(const w of config.workstations)head.append(node('th',w.name));t.append(head);
- for(const p of config.phones){const tr=node('tr');tr.append(node('td',p.name));for(const w of config.workstations){const td=node('td'),c=node('input');c.type='checkbox';c.dataset.phone=p.id;c.dataset.workstation=w.id;c.setAttribute('aria-label',p.name+' → '+w.name);c.checked=config.routes.some(r=>r.phone===p.id&&r.workstation===w.id);td.append(c);tr.append(td);}t.append(tr);}$('matrix').replaceChildren(t);
+const $ = id => document.getElementById(id);
+const secret = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+let config;
+let setup;
+
+async function request(path, data = {}, contentType = 'application/json') {
+ const response = await fetch(path, {
+  method:'POST',
+  headers:{'Content-Type':contentType, Authorization:'Bearer ' + secret},
+  body:contentType === 'application/json' ? JSON.stringify(data) : data
+ });
+ if (!response.ok) {
+  const result = await response.json().catch(() => ({}));
+  throw Error(result.error || 'Запрос не выполнен');
+ }
+ return response;
 }
-const bind=(id,fn)=>$(id).onclick=()=>Promise.resolve().then(fn).catch(e=>msg(e.message));
-bind('addPhone',()=>change({op:'add',kind:'phones',name:$('phoneName').value}));
-bind('addSeat',()=>change({op:'add',kind:'workstations',name:$('seatName').value}));
-bind('all',()=>document.querySelectorAll('#matrix input').forEach(c=>c.checked=true));
-bind('save',()=>change({op:'routes',routes:[...document.querySelectorAll('#matrix input:checked')].map(c=>({phone:c.dataset.phone,workstation:c.dataset.workstation}))}));
-bind('reload',async()=>msg('Загружено уникальных номеров: '+(await api('/reload-excel')).count));
-api('/config').then(c=>{config=c;render();}).catch(e=>msg(e.message+' — откройте ссылку из консоли шлюза.'));
+async function api(path, data) {
+ return (await request(path, data)).json();
+}
+const msg = text => { $('message').textContent = text; };
+const run = (fn, onError = msg) => Promise.resolve().then(fn).catch(error => onError(error.message));
+const bind = (id, fn, onError) => { $(id).onclick = () => run(fn, onError); };
+function node(tag, text) {
+ const element = document.createElement(tag);
+ if (text !== undefined) element.textContent = text;
+ return element;
+}
+function button(text, fn) {
+ const element = node('button', text);
+ element.onclick = () => run(fn);
+ return element;
+}
+async function change(action) {
+ config = await api('/change', action);
+ renderDevices();
+ msg('Сохранено');
+ await refreshSetup();
+}
+function renderDevices() {
+ for (const kind of ['phones', 'workstations']) {
+  const phone = kind === 'phones';
+  const root = $(kind);
+  root.replaceChildren();
+  if (!config[kind].length) root.append(node('p', phone ? 'Телефонов пока нет' : 'Рабочих мест пока нет'));
+  for (const device of config[kind]) {
+   const disabled = device.enabled === false;
+   const update = (op, data = {}) => change({op, kind, id:device.id, ...data});
+   const card = node('div');
+   card.className = 'device';
+   const name = node('p');
+   name.className = 'device-name';
+   name.append(node('strong', device.name), disabled ? ' · отключено' : '');
+   const connect = button(phone ? 'Подключить по QR' : 'Пригласить сотрудника', () => openInvite(phone ? phoneInvite : seatInvite, device.id));
+   connect.disabled = disabled;
+   const advanced = node('details');
+   const actions = node('div');
+   actions.className = 'actions';
+   const code = button('Код вручную', async () => {
+    const result = await api('/pair-code', {kind, id:device.id});
+    prompt('Одноразовый код, действует 5 минут', result.code);
+   });
+   code.disabled = disabled;
+   actions.append(code,
+    button('Переименовать', () => {
+     const name = prompt('Название', device.name);
+     if (name !== null) return update('rename', {name});
+    }),
+    button(disabled ? 'Включить' : 'Отключить', () => update('toggle')),
+    button('Сменить ключ', () => {
+     if (confirm('Старый ключ перестанет работать.')) return update('rotate');
+    }),
+    button('Удалить', () => {
+     if (confirm('Удалить устройство?')) return update('delete');
+    }));
+   advanced.append(node('summary', 'Управление устройством'), actions);
+   card.append(name, connect, advanced);
+   root.append(card);
+  }
+ }
+ renderRoutes();
+}
+function renderRoutes() {
+ const matrix = $('matrix');
+ const hasDevices = Boolean(config.phones.length && config.workstations.length);
+ $('all').disabled = $('save').disabled = !hasDevices;
+ if (!hasDevices) {
+  matrix.replaceChildren(node('p', 'Добавьте телефон и рабочее место, чтобы настроить маршрут.'));
+  return;
+ }
+ const table = node('table');
+ const head = table.createTHead().insertRow();
+ head.append(node('th', 'Телефон / место'));
+ for (const workstation of config.workstations) {
+  const cell = node('th', workstation.name);
+  cell.scope = 'col';
+  head.append(cell);
+ }
+ const body = table.createTBody();
+ for (const phone of config.phones) {
+  const row = body.insertRow();
+  const label = node('th', phone.name);
+  label.scope = 'row';
+  row.append(label);
+  for (const workstation of config.workstations) {
+   const input = node('input');
+   input.type = 'checkbox';
+   input.dataset.phone = phone.id;
+   input.dataset.workstation = workstation.id;
+   input.setAttribute('aria-label', phone.name + ' → ' + workstation.name);
+   input.checked = config.routes.some(route => route.phone === phone.id && route.workstation === workstation.id);
+   row.insertCell().append(input);
+  }
+ }
+ matrix.replaceChildren(table);
+}
+function addDevice(formId, inputId, kind) {
+ const form = $(formId);
+ form.onsubmit = event => {
+  event.preventDefault();
+  const submit = form.querySelector('button');
+  submit.disabled = true;
+  return run(async () => {
+   try {
+    await change({op:'add', kind, name:$(inputId).value});
+    form.reset();
+    $(inputId).focus();
+   } finally { submit.disabled = false; }
+  });
+ };
+}
+addDevice('phoneForm', 'phoneName', 'phones');
+addDevice('seatForm', 'seatName', 'workstations');
+bind('all', () => document.querySelectorAll('#matrix input').forEach(input => { input.checked = true; }));
+bind('save', () => change({op:'routes', routes:[...document.querySelectorAll('#matrix input:checked')].map(input => ({
+ phone:input.dataset.phone, workstation:input.dataset.workstation
+}))}));
 
-async function refreshLicense(){const s=await api('/license-status');$('deviceStart').disabled=s.activated||!s.configured||deviceBusy;const link=$('accountLink');link.hidden=!s.loginUrl;if(s.loginUrl){const u=new URL(s.loginUrl);if(u.protocol!=='https:'||u.username||u.password)throw Error('Неверный адрес кабинета');link.href=u.href;}else link.removeAttribute('href');$('licenseStatus').textContent=s.activated?'Активирована':s.development?'Режим разработки':s.configured?'Требуется активация':'Адрес лицензирования ещё не настроен';$('activateLicense').disabled=s.activated||!s.configured;$('activationCode').disabled=$('activateLicense').disabled;}
-bind('activateLicense',async()=>{const b=$('activateLicense');b.disabled=true;try{await api('/activate',{code:$('activationCode').value.trim()});$('activationCode').value='';msg('Активация выполнена');}finally{await refreshLicense();await refreshSetup();}});
-let deviceBusy=false,deviceTimer=null,deviceGeneration=0;
-refreshLicense().catch(e=>msg(e.message));
+function fillAddresses(select, addresses) {
+ const selected = select.value;
+ select.replaceChildren(...addresses.map(address => new Option(address, address)));
+ if (addresses.includes(selected)) select.value = selected;
+}
+function renderExcel(excel) {
+ $('excelStatus').textContent = excel.error ? 'Не удалось перечитать clients.xlsx. Ранее загруженная база сохранена.' :
+  excel.loaded ? 'Уникальных номеров в базе: ' + excel.count : 'Клиентская база пока не загружена.';
+}
+function updateHealthLink() {
+ $('healthLink').href = $('networkAddress').value + '/health';
+}
+async function refreshSetup() {
+ setup = await api('/setup-status');
+ const ready = Boolean(setup.addresses.length);
+ const steps = [
+  ['Лицензия', setup.activated ? 'Установка активирована' : 'Войдите в аккаунт или введите код активации', setup.activated],
+  ['Защищённая сеть', ready ? 'Проверьте HTTPS на каждом устройстве' : setup.tls.reason || 'Сетевой адрес отсутствует в сертификате', ready],
+  ['Телефоны', 'Настроено: ' + setup.phones, setup.phones > 0],
+  ['Рабочие места', 'В сети: ' + setup.connectedSeats + ' из ' + setup.seats, setup.connectedSeats > 0],
+  ['Маршруты', 'Настроено: ' + setup.routes, setup.routes > 0],
+  ['Excel', setup.excel.loaded ? 'Уникальных номеров: ' + setup.excel.count : 'Базу можно добавить позже', setup.excel.loaded]
+ ];
+ $('setupSteps').replaceChildren(...steps.map(([name, detail, ok]) => {
+  const row = node('li');
+  const icon = node('span', ok ? '✓' : '○');
+  icon.className = ok ? 'done' : '';
+  icon.setAttribute('aria-hidden', 'true');
+  row.append(icon, node('strong', name), node('small', detail));
+  return row;
+ }));
+ $('setupAddress').textContent = ready ? 'Шлюз доступен по адресу, указанному в сертификате.' :
+  'Откройте «Мастер настройки сети» в меню Пуск, затем перезапустите Call Bridge.';
+ $('networkReady').hidden = !ready;
+ $('localCa').hidden = !setup.caFingerprint;
+ $('externalCa').hidden = Boolean(setup.caFingerprint);
+ $('caFingerprint').textContent = setup.caFingerprint || '';
+ fillAddresses($('networkAddress'), setup.addresses);
+ if (ready) updateHealthLink();
+ renderExcel(setup.excel);
+}
+$('networkAddress').onchange = updateHealthLink;
+bind('refreshSetup', refreshSetup);
+bind('copyHealth', async () => {
+ await navigator.clipboard.writeText($('healthLink').href);
+ msg('Ссылка для проверки HTTPS скопирована.');
+});
+bind('downloadCa', async () => {
+ const response = await request('/trust-certificate');
+ const link = node('a');
+ link.href = URL.createObjectURL(await response.blob());
+ link.download = 'callbridge-ca.cer';
+ link.click();
+ setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 
-async function refreshSetup(){const s=await api('/setup-status');const steps=[['Лицензия',s.activated?'Установка активирована; подписка проверяется при подключении места':s.configured?'Введите код из личного кабинета':'Сервис лицензирования еще не настроен',s.activated],['Защищенная сеть',s.tls?.ok&&s.addresses.length?'Сертификат подходит сетевому адресу; проверьте доверие на устройствах':s.tls?.reason||'Нет подходящего IP в сертификате',!!s.tls?.ok&&s.addresses.length>0],['Телефоны',s.phones+' настроено (не подтверждает подключение)',s.phones>0],['Рабочие места',s.connectedSeats+' подключено из '+s.seats+' настроенных',s.connectedSeats>0],['Распределение звонков',s.routes+' маршрутов',s.routes>0],['Excel (необязательно)',s.excelLoaded?'Файл присутствует':'Можно подключить позже',s.excelLoaded]];$('setupSteps').replaceChildren(...steps.map(([name,detail,ok])=>node('li',(ok?'✓ ':'')+name+' — '+detail)));$('setupAddress').textContent=s.addresses.length?'Адреса, совпадающие с сертификатом: '+s.addresses.join(', ')+'. Используйте адрес, указанный в доверенном сертификате.':'Сетевой адрес пока не готов.';}
-bind('refreshSetup',refreshSetup);refreshSetup().catch(e=>msg(e.message));
+async function updateExcel(action) {
+ $('uploadExcel').disabled = $('reload').disabled = true;
+ try {
+  renderExcel(await action());
+  await refreshSetup();
+ } finally {
+  $('uploadExcel').disabled = $('reload').disabled = false;
+ }
+}
+$('excelForm').onsubmit = event => {
+ event.preventDefault();
+ return run(async () => {
+  const file = $('excelFile').files[0];
+  if (!file || !/\.xlsx$/i.test(file.name) || !file.size || file.size > 8 * 1024 * 1024) {
+   throw Error('Выберите файл .xlsx размером до 8 МБ');
+  }
+  if (setup?.excel.loaded && !confirm('Заменить текущую клиентскую базу этим файлом?')) return;
+  await updateExcel(async () => {
+   const response = await request('/import-excel', file, 'application/octet-stream');
+   $('excelForm').reset();
+   return response.json();
+  });
+ }, text => { $('excelStatus').textContent = text; });
+};
+bind('reload', () => updateExcel(() => api('/reload-excel')), text => { $('excelStatus').textContent = text; });
 
-function finishDevice(){deviceGeneration++;clearTimeout(deviceTimer);deviceTimer=null;deviceBusy=false;$('devicePanel').hidden=true;$('deviceLink').removeAttribute('href');$('deviceCheck').textContent='';}
-async function pollDevice(generation){if(generation!==deviceGeneration)return;try{const r=await api('/device-poll');if(generation!==deviceGeneration)return;if(r.activated){finishDevice();msg('Программа активирована');await refreshLicense();await refreshSetup();return;}$('deviceMessage').textContent='Ожидаем подтверждение на сайте…';deviceTimer=setTimeout(()=>pollDevice(generation),5000);}catch(e){if(generation!==deviceGeneration)return;finishDevice();msg(e.message+' — начните вход заново или воспользуйтесь резервным кодом.');await refreshLicense();}}
-bind('deviceStart',async()=>{if(deviceBusy)return;deviceBusy=true;$('deviceStart').disabled=true;const g=++deviceGeneration;try{const r=await api('/device-start');const u=new URL(r.url);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/device')throw Error('Неверный адрес входа');$('deviceLink').href=u.href;$('deviceCheck').textContent=r.check;$('devicePanel').hidden=false;$('deviceMessage').textContent='Откройте страницу входа и подтвердите подключение.';deviceTimer=setTimeout(()=>pollDevice(g),5000);}catch(e){finishDevice();msg(e.message);await refreshLicense();}});
-bind('deviceCancel',async()=>{await api('/device-cancel');finishDevice();await refreshLicense();});
+let deviceBusy = false;
+let deviceTimer;
+let deviceGeneration = 0;
+async function refreshLicense() {
+ const state = await api('/license-status');
+ $('deviceStart').disabled = state.activated || !state.configured || deviceBusy;
+ const link = $('accountLink');
+ link.hidden = !state.loginUrl;
+ if (state.loginUrl) {
+  const url = new URL(state.loginUrl);
+  if (url.protocol !== 'https:' || url.username || url.password) throw Error('Неверный адрес кабинета');
+  link.href = url.href;
+ } else link.removeAttribute('href');
+ $('licenseStatus').textContent = state.activated ? 'Активирована' : state.development ? 'Режим разработки' :
+  state.configured ? 'Требуется активация' : 'Адрес лицензирования ещё не настроен';
+ $('activateLicense').disabled = $('activationCode').disabled = state.activated || !state.configured;
+}
+bind('activateLicense', async () => {
+ $('activateLicense').disabled = true;
+ try {
+  await api('/activate', {code:$('activationCode').value.trim()});
+  $('activationCode').value = '';
+  msg('Активация выполнена');
+ } finally {
+  await refreshLicense();
+  await refreshSetup();
+ }
+});
+function finishDevice() {
+ deviceGeneration++;
+ clearTimeout(deviceTimer);
+ deviceBusy = false;
+ $('devicePanel').hidden = true;
+ $('deviceLink').removeAttribute('href');
+ $('deviceCheck').textContent = '';
+}
+async function pollDevice(generation) {
+ if (generation !== deviceGeneration) return;
+ try {
+  const result = await api('/device-poll');
+  if (generation !== deviceGeneration) return;
+  if (result.activated) {
+   finishDevice();
+   msg('Программа активирована');
+   await refreshLicense();
+   await refreshSetup();
+   return;
+  }
+  $('deviceMessage').textContent = 'Ожидаем подтверждение на сайте…';
+  deviceTimer = setTimeout(() => pollDevice(generation), 5000);
+ } catch (error) {
+  if (generation !== deviceGeneration) return;
+  finishDevice();
+  msg(error.message + ' — начните вход заново или воспользуйтесь кодом.');
+  await refreshLicense().catch(error => msg(error.message));
+ }
+}
+bind('deviceStart', async () => {
+ if (deviceBusy) return;
+ deviceBusy = true;
+ $('deviceStart').disabled = true;
+ const generation = ++deviceGeneration;
+ try {
+  const result = await api('/device-start');
+  const url = new URL(result.url);
+  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/device') throw Error('Неверный адрес входа');
+  $('deviceLink').href = url.href;
+  $('deviceCheck').textContent = result.check;
+  $('devicePanel').hidden = false;
+  $('deviceMessage').textContent = 'Откройте страницу входа и подтвердите подключение.';
+  deviceTimer = setTimeout(() => pollDevice(generation), 5000);
+ } catch (error) {
+  finishDevice();
+  msg(error.message);
+  await refreshLicense();
+ }
+});
+bind('deviceCancel', async () => {
+ await api('/device-cancel');
+ finishDevice();
+ await refreshLicense();
+});
 
-let qrPhone=null,qrGeneration=0,qrTimer=null;
-function clearQr(){qrGeneration++;clearTimeout(qrTimer);$('qrImage').hidden=true;$('qrImage').removeAttribute('src');}
-async function openPhoneQr(id){clearQr();const s=await api('/setup-status');if(!s.secure||!s.addresses.length)throw Error('Сначала настройте защищенную локальную сеть');qrPhone=id;$('qrAddress').replaceChildren(...s.addresses.map(a=>{const o=node('option',a);o.value=a;return o;}));$('qrStatus').textContent='';$('qrDialog').showModal();}
-bind('makeQr',async()=>{clearQr();const generation=qrGeneration;$('makeQr').disabled=true;try{const r=await api('/phone-qr',{id:qrPhone,address:$('qrAddress').value});if(generation!==qrGeneration)return;if(typeof r.qr!=='string'||!r.qr.startsWith('data:image/png;base64,'))throw Error('Некорректный QR');$('qrImage').src=r.qr;$('qrImage').hidden=false;$('qrStatus').textContent='Откройте Call Bridge Android и отсканируйте код.';qrTimer=setTimeout(()=>{clearQr();$('qrStatus').textContent='Срок действия истек. Создайте новый код.';},r.expiresIn*1000);}finally{$('makeQr').disabled=false;}});
-bind('closeQr',()=>{$('qrDialog').close();});$('qrDialog').addEventListener('close',clearQr);$('qrAddress').addEventListener('change',clearQr);
+const phoneInvite = {
+ dialog:$('qrDialog'), address:$('qrAddress'), create:$('makeQr'), status:$('qrStatus'), path:'/phone-qr',
+ clear() { $('qrImage').hidden = true; $('qrImage').removeAttribute('src'); },
+ show(result) {
+  if (typeof result.qr !== 'string' || !result.qr.startsWith('data:image/png;base64,')) throw Error('Некорректный QR-код');
+  $('qrImage').src = result.qr;
+  $('qrImage').hidden = false;
+  this.status.textContent = 'QR-код готов к сканированию.';
+ }
+};
+const seatInvite = {
+ dialog:$('seatInviteDialog'), address:$('seatInviteAddress'), create:$('createSeatInvite'), status:$('seatInviteStatus'), path:'/workstation-invite',
+ clear() {
+  $('seatInviteText').value = '';
+  $('seatInviteText').hidden = true;
+  $('copySeatInvite').disabled = true;
+ },
+ show(result) {
+  $('seatInviteText').value = result.invite;
+  $('seatInviteText').hidden = false;
+  $('copySeatInvite').disabled = false;
+  this.status.textContent = 'Приглашение готово к отправке.';
+ }
+};
+function clearInvite(invite) {
+ const generation = Symbol();
+ invite.generation = generation;
+ clearTimeout(invite.timer);
+ invite.clear();
+ return generation;
+}
+async function issueInvite(invite) {
+ const generation = clearInvite(invite);
+ invite.create.disabled = true;
+ invite.status.textContent = 'Создаём приглашение…';
+ try {
+  const result = await api(invite.path, {id:invite.id, address:invite.address.value});
+  if (invite.generation !== generation) return;
+  invite.show(result);
+  invite.timer = setTimeout(() => {
+   clearInvite(invite);
+   invite.status.textContent = 'Приглашение истекло. Создайте новое.';
+  }, result.expiresIn * 1000);
+ } catch (error) {
+  if (invite.generation === generation) invite.status.textContent = error.message;
+ } finally {
+  invite.create.disabled = false;
+ }
+}
+async function openInvite(invite, id) {
+ if (invite.dialog.open) return;
+ const state = await api('/setup-status');
+ if (invite.dialog.open) return;
+ if (!state.addresses.length) throw Error('Сначала настройте «Защищённую локальную сеть»');
+ clearInvite(invite);
+ invite.id = id;
+ fillAddresses(invite.address, state.addresses);
+ invite.status.textContent = '';
+ invite.dialog.showModal();
+ if (state.addresses.length === 1) await issueInvite(invite);
+}
+for (const invite of [phoneInvite, seatInvite]) {
+ invite.create.onclick = () => issueInvite(invite);
+ invite.dialog.addEventListener('close', () => clearInvite(invite));
+ invite.address.onchange = () => {
+  clearInvite(invite);
+  invite.status.textContent = 'Создайте приглашение для выбранного адреса.';
+ };
+}
+bind('copySeatInvite', async () => {
+ const input = $('seatInviteText');
+ try {
+  await navigator.clipboard.writeText(input.value);
+  seatInvite.status.textContent = 'Приглашение скопировано.';
+ } catch {
+  input.focus();
+  input.select();
+  seatInvite.status.textContent = 'Нажмите Ctrl+C, чтобы скопировать приглашение.';
+ }
+}, text => { seatInvite.status.textContent = text; });
 
-let inviteSeat=null,inviteGeneration=0,inviteTimer=null;
-function clearSeatInvite(){inviteGeneration++;clearTimeout(inviteTimer);$('seatInviteText').value='';$('seatInviteText').hidden=true;$('copySeatInvite').disabled=true;}
-async function openSeatInvite(id){clearSeatInvite();const s=await api('/setup-status');if(!s.secure||!s.addresses.length)throw Error('Сначала настройте защищенную сеть');inviteSeat=id;$('seatInviteAddress').replaceChildren(...s.addresses.map(a=>{const o=node('option',a);o.value=a;return o;}));$('seatInviteStatus').textContent='';$('seatInviteDialog').showModal();}
-bind('createSeatInvite',async()=>{clearSeatInvite();const generation=inviteGeneration;$('createSeatInvite').disabled=true;try{const r=await api('/workstation-invite',{id:inviteSeat,address:$('seatInviteAddress').value});if(generation!==inviteGeneration)return;$('seatInviteText').value=r.invite;$('seatInviteText').hidden=false;$('copySeatInvite').disabled=false;$('seatInviteStatus').textContent='Скопируйте приглашение и передайте сотруднику.';inviteTimer=setTimeout(()=>{clearSeatInvite();$('seatInviteStatus').textContent='Приглашение истекло.';},r.expiresIn*1000);}finally{$('createSeatInvite').disabled=false;}});
-bind('copySeatInvite',async()=>{await navigator.clipboard.writeText($('seatInviteText').value);$('seatInviteStatus').textContent='Скопировано. Вставьте в виджет сотрудника.';});
-bind('closeSeatInvite',()=>$('seatInviteDialog').close());$('seatInviteDialog').addEventListener('close',clearSeatInvite);$('seatInviteAddress').addEventListener('change',clearSeatInvite);
+run(async () => {
+ const state = await api('/config');
+ config = state;
+ renderDevices();
+ await Promise.all([refreshSetup(), refreshLicense()]);
+}, text => msg(text + ' — откройте ссылку из консоли шлюза.'));

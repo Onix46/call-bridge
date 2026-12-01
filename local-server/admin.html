@@ -1,1 +1,137 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><title>Call Bridge — локальное управление</title><style>body{font:15px system-ui;max-width:1000px;margin:32px auto;padding:0 20px;color:#182230}section{border:1px solid #ddd;border-radius:12px;padding:16px;margin:16px 0}button,input{font:inherit;margin:4px;padding:6px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}code{overflow-wrap:anywhere}#message{white-space:pre-wrap}</style><h1>Call Bridge Server</h1><p>Локальная панель. Данные не передаются разработчику.</p><p id="message" role="status"></p><section><h2>Первый запуск</h2><p>Выполните шаги по порядку. Настройки хранятся на этом компьютере.</p><ol id="setupSteps"></ol><button id="refreshSetup">Обновить состояние</button><p id="setupAddress"></p></section><section><h2>Лицензия</h2><p id="licenseStatus"></p><button id="deviceStart" disabled>Войти в аккаунт</button><div id="devicePanel" hidden><p>Сверьте код на сайте: <strong id="deviceCheck"></strong></p><a id="deviceLink" target="_blank" rel="noopener noreferrer">Открыть страницу входа</a> <button id="deviceCancel">Отмена</button><p id="deviceMessage" role="status"></p></div><details><summary>Резервная активация кодом</summary><p><a id="accountLink" hidden target="_blank" rel="noopener noreferrer">Личный кабинет Call Bridge</a></p><p>Пароль вводится только на официальном сайте.</p><input type="password" id="activationCode" placeholder="Код активации" autocomplete="off" maxlength="64"><button id="activateLicense">Активировать</button></details></section><section><h2>Телефоны</h2><div id="phones"></div><dialog id="qrDialog"><h2>Подключение телефона</h2><p>Выберите адрес, соответствующий доверенному сертификату сервера.</p><select id="qrAddress"></select><button id="makeQr">Показать QR-код</button><p id="qrStatus" role="status"></p><img id="qrImage" width="300" height="300" alt="Одноразовое приглашение" hidden><p>Код действует 5 минут. Не пересылайте его посторонним.</p><button id="closeQr">Закрыть</button></dialog><input id="phoneName" placeholder="Название телефона"><button id="addPhone">Добавить телефон</button></section><section><h2>Рабочие места</h2><div id="workstations"></div><dialog id="seatInviteDialog"><h2>Приглашение рабочего места</h2><p>Выберите адрес сервера.</p><select id="seatInviteAddress"></select><button id="createSeatInvite">Создать приглашение</button><textarea id="seatInviteText" readonly hidden rows="4" cols="45" aria-label="Приглашение"></textarea><button id="copySeatInvite" disabled>Копировать</button><p id="seatInviteStatus" role="status"></p><p>Передайте приглашение только выбранному сотруднику защищенным способом. Срок действия 5 минут.</p><button id="closeSeatInvite">Закрыть</button></dialog><input id="seatName" placeholder="Название места"><button id="addSeat">Добавить место</button></section><section><h2>Распределение звонков</h2><div id="matrix"></div><button id="all">Выбрать все</button><button id="save">Сохранить маршруты</button></section><section><h2>База Excel</h2><p>Поместите clients.xlsx в папку локального сервера. Столбцы: телефон, имя, организация, комментарий, менеджер. Первая строка — заголовки.</p><button id="reload">Перечитать Excel</button></section><script src="/admin.js"></script></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Call Bridge — локальное управление</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><p class="brand">Call Bridge Server</p><h1>Локальное управление</h1></div>
+    <nav aria-label="Разделы панели">
+      <a href="#network">Сеть</a><a href="#devices">Устройства</a><a href="#routes">Маршруты</a><a href="#excel">Excel</a>
+    </nav>
+  </header>
+  <main>
+    <p id="message" role="status" aria-live="polite"></p>
+    <div class="grid">
+      <section>
+        <div class="section-title"><h2>Готовность шлюза</h2><button id="refreshSetup">Обновить</button></div>
+        <ul id="setupSteps" class="steps"></ul>
+      </section>
+      <section>
+        <h2>Лицензия</h2>
+        <p id="licenseStatus"></p>
+        <button id="deviceStart" class="primary" disabled>Войти в аккаунт</button>
+        <div id="devicePanel" hidden>
+          <p>Сверьте код на сайте <strong id="deviceCheck"></strong>.</p>
+          <a id="deviceLink" target="_blank" rel="noopener noreferrer">Открыть страницу входа</a>
+          <button id="deviceCancel">Отмена</button>
+          <p id="deviceMessage" role="status"></p>
+        </div>
+        <details>
+          <summary>Активация кодом</summary>
+          <p><a id="accountLink" hidden target="_blank" rel="noopener noreferrer">Личный кабинет Call Bridge</a></p>
+          <label for="activationCode">Код активации</label>
+          <div class="actions">
+            <input type="password" id="activationCode" autocomplete="off" maxlength="64">
+            <button id="activateLicense" disabled>Активировать</button>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <section id="network">
+      <h2>Защищённая локальная сеть</h2>
+      <p id="setupAddress">Проверяем сетевой адрес…</p>
+      <div id="networkReady" hidden>
+        <label for="networkAddress">Адрес для проверки HTTPS</label>
+        <div class="actions">
+          <select id="networkAddress"></select>
+          <a id="healthLink" target="_blank" rel="noopener noreferrer">Открыть на этом компьютере</a>
+          <button id="copyHealth">Копировать ссылку для устройства</button>
+        </div>
+        <p>Откройте ссылку на телефоне или рабочем месте в той же сети. Страница должна открыться без предупреждения о сертификате.</p>
+        <details>
+          <summary>Установить доверие к локальному сертификату</summary>
+          <div id="localCa" hidden>
+            <p>Передайте файл устройству через доверенный канал. Перед установкой сверьте отпечаток SHA-256 с администратором.</p>
+            <p><code id="caFingerprint"></code></p>
+            <button id="downloadCa" class="primary">Скачать callbridge-ca.cer</button>
+          </div>
+          <p id="externalCa" hidden>Шлюз не нашёл локальный корневой сертификат, соответствующий активному сертификату сервера. Получите сертификат у администратора сети.</p>
+          <ul>
+            <li><strong>Android.</strong> В настройках безопасности найдите установку сертификата ЦС, выберите полученный файл и подтвердите действие. Названия пунктов зависят от модели.</li>
+            <li><strong>Windows.</strong> Откройте файл, выберите «Установить сертификат» для текущего пользователя и укажите хранилище «Доверенные корневые центры сертификации». Проверьте отпечаток и подтвердите действие. Затем перезапустите браузер.</li>
+          </ul>
+        </details>
+      </div>
+    </section>
+
+    <div class="grid" id="devices">
+      <section>
+        <h2>Телефоны</h2>
+        <form id="phoneForm" class="add-device">
+          <label for="phoneName">Название телефона</label>
+          <div class="actions"><input id="phoneName" required maxlength="100"><button class="primary">Добавить телефон</button></div>
+        </form>
+        <div id="phones"></div>
+      </section>
+      <section>
+        <h2>Рабочие места</h2>
+        <form id="seatForm" class="add-device">
+          <label for="seatName">Название рабочего места</label>
+          <div class="actions"><input id="seatName" required maxlength="100"><button class="primary">Добавить место</button></div>
+        </form>
+        <div id="workstations"></div>
+      </section>
+    </div>
+
+    <section id="routes">
+      <h2>Распределение звонков</h2>
+      <p>Отметьте рабочие места, которые должны получать звонки с каждого телефона.</p>
+      <div id="matrix" class="matrix"></div>
+      <div class="actions"><button id="all" disabled>Выбрать все</button><button id="save" class="primary" disabled>Сохранить маршруты</button></div>
+    </section>
+
+    <section id="excel">
+      <h2>Клиентская база Excel</h2>
+      <p>Файл .xlsx до 8 МБ. На первом листе укажите заголовки в первой строке и данные в столбцах A–E: телефон, имя, организация, комментарий, менеджер.</p>
+      <p id="excelStatus" role="status"></p>
+      <form id="excelForm">
+        <label for="excelFile">Файл клиентской базы</label>
+        <div class="actions">
+          <input type="file" id="excelFile" accept=".xlsx" required>
+          <button id="uploadExcel" class="primary">Загрузить Excel</button>
+        </div>
+      </form>
+      <details>
+        <summary>Файл обновлён вручную в папке данных</summary>
+        <button id="reload">Перечитать clients.xlsx</button>
+      </details>
+    </section>
+  </main>
+
+  <dialog id="qrDialog" aria-labelledby="qrTitle">
+    <h2 id="qrTitle">Подключение телефона</h2>
+    <p>Откройте Call Bridge на Android и выберите подключение по QR-коду.</p>
+    <label for="qrAddress">Адрес шлюза</label>
+    <div class="actions"><select id="qrAddress"></select><button id="makeQr">Создать QR-код</button></div>
+    <p id="qrStatus" role="status"></p>
+    <img id="qrImage" width="300" height="300" alt="Одноразовое приглашение" hidden>
+    <p>Приглашение действует 5 минут.</p>
+    <form method="dialog"><button>Закрыть</button></form>
+  </dialog>
+  <dialog id="seatInviteDialog" aria-labelledby="seatTitle">
+    <h2 id="seatTitle">Подключение рабочего места</h2>
+    <p>Передайте приглашение сотруднику через защищённый канал. Его нужно вставить в виджет Call Bridge в браузере.</p>
+    <label for="seatInviteAddress">Адрес шлюза</label>
+    <div class="actions"><select id="seatInviteAddress"></select><button id="createSeatInvite">Создать приглашение</button></div>
+    <p id="seatInviteStatus" role="status"></p>
+    <textarea id="seatInviteText" readonly hidden rows="4" aria-label="Приглашение"></textarea>
+    <div class="actions"><button id="copySeatInvite" class="primary" disabled>Копировать</button><form method="dialog"><button>Закрыть</button></form></div>
+  </dialog>
+</body>
+</html>
