@@ -1,11 +1,37 @@
-import {parseGateway,parseInvite,probeGateway} from './widget.mjs';
+import {parseGateway,parseInvite,probeGateway,connectionScreen} from './widget.mjs';
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
+let editing=false,busy=false;
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
-async function initial(){const {address,token}=await chrome.storage.local.get(['address','token']);el('address').value=address||'';el('settings').open=!token;el('disconnect').disabled=!token;}
-el('useInvite').onclick=()=>{try{const p=parseInvite(el('invite').value);el('address').value=p.address;el('token').value=p.code;el('invite').value='';msg('Проверьте адрес и нажмите Подключить.');}catch(e){msg(e.message);}};
-el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error('Требуется защищенный адрес');if(!await chrome.permissions.request({origins:[g.permission]}))throw Error('Доступ к серверу не разрешён');await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен. Можно подключиться.');}catch(e){msg('Не удалось проверить сервер. Проверьте адрес, локальную сеть и доверие сертификату.');}finally{el('probe').disabled=false;}};
-el('save').onclick=async()=>{el('save').disabled=true;try{const g=parseGateway(el('address').value),code=el('token').value.trim();if(!/^[a-f0-9]{32}$/.test(code))throw Error('Введите одноразовый код из локальной панели');if(!await chrome.permissions.request({origins:[g.permission]}))throw Error('Доступ к шлюзу не разрешён');const r=await fetch(g.pair,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'workstations',code}),redirect:'error',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Проверьте код и сертификат');const data=await r.json();if(typeof data.token!=='string'||!/^[a-f0-9]{64}$/.test(data.token))throw Error('Некорректный ответ шлюза');await chrome.storage.local.set({address:g.address,token:data.token});el('token').value='';el('disconnect').disabled=false;msg('Код принят. Ожидаем подключения.');}catch(e){msg(e.message||'Ошибка подключения');}finally{el('save').disabled=false;}};
-el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужен новый код.'))return;await chrome.storage.local.remove(['address','token']);await chrome.storage.session.clear();el('disconnect').disabled=true;el('address').value='';msg('Отключено');await render();};
+async function screen(){
+ const {address,token}=await chrome.storage.local.get(['address','token']);
+ const {connected}=await chrome.storage.session.get('connected');
+ const mode=connectionScreen({address,token,editing});
+ for(const id of ['welcome','setup','workspace'])el(id).hidden=id!==mode;
+ el('status').textContent=mode!=='workspace'?'Не подключено':connected?'В сети':'Восстановление связи';
+ el('status').dataset.connected=String(mode==='workspace'&&!!connected);
+ el('offline').hidden=!!connected;
+ if(mode==='workspace')await render();
+}
+el('begin').onclick=()=>{editing=true;msg('');screen().then(()=>el('invite').focus());};
+el('back').onclick=()=>{if(busy)return;editing=false;el('invite').value='';el('token').value='';el('address').value='';msg('');screen();};
+async function pair(invitation){
+ if(busy)return;busy=true;for(const id of ['save','useInvite','back'])el(id).disabled=true;
+ try{
+  const p=invitation?parseInvite(el('invite').value):{address:el('address').value,code:el('token').value.trim()};
+  const g=parseGateway(p.address);if(!/^[a-f0-9]{32}$/.test(p.code))throw Error('Введите одноразовый код из локальной панели');
+  if(!await chrome.permissions.request({origins:[g.permission]}))throw Error('Доступ к серверу не разрешён');
+  const r=await fetch(g.pair,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'workstations',code:p.code}),credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw Error('Приглашение недействительно или истекло. Запросите новое у администратора.');
+  const data=await r.json();if(typeof data.token!=='string'||!/^[a-f0-9]{64}$/.test(data.token))throw Error('Некорректный ответ шлюза');
+  await chrome.storage.local.set({address:g.address,token:data.token});editing=false;el('invite').value='';el('token').value='';el('address').value='';msg('Рабочее место подключено. Ожидаем соединения с сервером.');await screen();
+ }catch(e){msg(e instanceof TypeError?'Не удалось связаться с сервером. Проверьте локальную сеть и сертификат.':e.message||'Ошибка подключения');}
+ finally{busy=false;for(const id of ['save','useInvite','back'])el(id).disabled=false;}
+}
+el('useInvite').onclick=()=>pair(true);
+el('save').onclick=()=>pair(false);
+el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
+el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token']);await chrome.storage.session.clear();editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
 el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
-async function render(){const {connected,calls=[]}=await chrome.storage.session.get(['connected','calls']);el('status').textContent=connected?'Подключено':'Нет соединения';el('status').dataset.connected=String(!!connected);el('calls').replaceChildren();el('empty').hidden=calls.length>0;for(const c of calls){const a=node('article'),head=node('div',undefined,'callhead');head.append(node('span',c.source||'Телефон'),node('time',new Date(c.time).toLocaleTimeString()));a.append(head,node('div',c.phone||'Номер скрыт','number'));if(c.name)a.append(node('div',c.name,'muted'));const clients=Array.isArray(c.clients)?c.clients:[];for(const client of clients){const d=node('div',undefined,'client');if(client.name)d.append(node('div',client.name,'name'));for(const [label,value] of [['Организация',client.company],['Менеджер',client.manager],['Комментарий',client.note]])if(value)d.append(node('div',label+': '+value,'field'));a.append(d);}if(!clients.length)a.append(node('div','В локальной базе не найден','muted'));if(c.phone){const b=node('button','Копировать номер','copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(c.phone);b.textContent='Скопировано';}catch{b.textContent='Не удалось скопировать';}};a.append(b);}el('calls').append(a);}}
-chrome.storage.onChanged.addListener((c,a)=>{if(a==='session')render().catch(()=>{});});chrome.action.setBadgeText({text:''});initial().then(render).catch(e=>msg(e.message));
+async function render(){const {connected,calls=[]}=await chrome.storage.session.get(['connected','calls']);el('calls').replaceChildren();el('empty').hidden=calls.length>0;for(const c of calls){const a=node('article'),head=node('div',undefined,'callhead');head.append(node('span',c.source||'Телефон'),node('time',new Date(c.time).toLocaleTimeString()));a.append(head,node('div',c.phone||'Номер скрыт','number'));if(c.name)a.append(node('div',c.name,'muted'));const clients=Array.isArray(c.clients)?c.clients:[];for(const client of clients){const d=node('div',undefined,'client');if(client.name)d.append(node('div',client.name,'name'));for(const [label,value] of [['Организация',client.company],['Менеджер',client.manager],['Комментарий',client.note]])if(value)d.append(node('div',label+': '+value,'field'));a.append(d);}if(!clients.length)a.append(node('div','В локальной базе не найден','muted'));if(c.phone){const b=node('button','Копировать номер','copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(c.phone);b.textContent='Скопировано';}catch{b.textContent='Не удалось скопировать';}};a.append(b);}el('calls').append(a);}}
+
+chrome.storage.onChanged.addListener((c,a)=>{if(a==='session'||a==='local')screen().catch(()=>{});});chrome.action.setBadgeText({text:''});screen().catch(()=>msg('Не удалось прочитать настройки.'));
