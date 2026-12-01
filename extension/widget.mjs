@@ -5,3 +5,10 @@ export function parseInvite(value){try{if(typeof value!=='string'||value.length>
 export async function probeGateway(value,{request=fetch}={}){const g=parseGateway(value);if(!g.pair.startsWith('https:'))throw Error('Для проверки требуется HTTPS');const r=await request(new URL('/health',g.pair).href,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error('Сервер не отвечает');const j=await r.json();if(j.service!=='call-bridge'||j.version!==1)throw Error('Неизвестный сервер');return true;}
 
 export function connectionScreen({address,token,editing=false}){return typeof address==='string'&&address.length>0&&typeof token==='string'&&/^[a-f0-9]{64}$/.test(token)?'workspace':editing?'setup':'welcome';}
+
+export function connectionProblem({opened,ready,code,reason}) {
+ if(code===1008&&reason==='License unavailable')return 'license';
+ if(code===1008)return 'credentials';
+ if(!opened)return 'transport';
+ return ready?'disconnected':'timeout';
+}

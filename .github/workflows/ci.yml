@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node --test extension/widget.test.mjs scripts/crx3.test.mjs
+      - run: node --test extension/*.test.mjs scripts/crx3.test.mjs
       - run: |
           mkdir widget-package
           cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/icon.png widget-package/
