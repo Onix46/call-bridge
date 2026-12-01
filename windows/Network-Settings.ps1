@@ -1,4 +1,4 @@
-param([ValidateSet('Status','Enable','Disable')][string]$Action='Status')
+param([ValidateSet('Status','Enable','Disable')][string]$Action='Status',[string]$Address,[string]$ExpectedSid,[switch]$Confirmed)
 $ErrorActionPreference='Stop'
 $data=Join-Path $env:LOCALAPPDATA 'CallBridge'
 $node=Join-Path $PSScriptRoot 'runtime\node.exe'
@@ -21,6 +21,7 @@ if($Action -eq 'Status'){
 }
 $principal=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Administrator approval is required for firewall changes.'}
+if($ExpectedSid -and [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $ExpectedSid){throw 'Use the same Windows account for administrator approval.'}
 if($Action -eq 'Disable'){
  if((Read-Host 'Stop Call Bridge first. Type DISABLE to remove its LAN configuration and rule') -cne 'DISABLE'){return}
  Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue
@@ -32,15 +33,18 @@ if(!(Test-Path $node)){throw 'Bundled runtime missing.'}
 if((Get-NetFirewallProfile -Profile Private).Enabled -ne $true){throw 'Enable Windows Firewall for Private networks before proceeding.'}
 $ips=Get-EligibleAddresses
 if(!$ips.Count){throw 'No eligible private network. Do not change a public network to Private unless you trust it.'}
-for($i=0;$i -lt $ips.Count;$i++){Write-Host "$($i+1): $($ips[$i])"}
-[int]$choice=0
-if(![int]::TryParse((Read-Host 'Choose server address number'),[ref]$choice) -or $choice -lt 1 -or $choice -gt $ips.Count){throw 'Invalid choice.'}
-$ip=$ips[$choice-1]
+if($Address){if($Address -notin $ips){throw 'Selected private address is no longer available.'};$ip=$Address}
+else{
+ for($i=0;$i -lt $ips.Count;$i++){Write-Host "$($i+1): $($ips[$i])"}
+ [int]$choice=0
+ if(![int]::TryParse((Read-Host 'Choose server address number'),[ref]$choice) -or $choice -lt 1 -or $choice -gt $ips.Count){throw 'Invalid choice.'}
+ $ip=$ips[$choice-1]
+}
 & $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip
 if($LASTEXITCODE -ne 0){throw 'Certificate validation failed. No firewall changes made.'}
 Write-Host "Allow only TCP 8765 on $ip from LocalSubnet, Private profile, bundled Node executable."
 Write-Host 'No UDP discovery rule, internet port forwarding or root CA installation.'
-if((Read-Host 'Stop Call Bridge first. Type ENABLE to continue') -cne 'ENABLE'){return}
+if(!$Confirmed -and (Read-Host 'Stop Call Bridge first. Type ENABLE to continue') -cne 'ENABLE'){return}
 if(Test-Path $flag){throw 'Disable the existing LAN configuration before replacing it.'}
 if(Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue){throw 'Existing Call Bridge rule found. Disable it first.'}
 try{
