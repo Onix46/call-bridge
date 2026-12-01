@@ -16,6 +16,7 @@ jobs:
       - run: php licensing/bin/check-owner-price.php
       - run: php licensing/bin/check-pilot-packages.php
       - run: php licensing/bin/check-pilot-import.php
+      - run: php licensing/bin/check-pilot-readiness.php
       - run: node --check licensing/public/site-motion.js
       - name: Verify missing configuration fails safely
         run: |
