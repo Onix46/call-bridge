@@ -86,6 +86,26 @@ jobs:
           $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           $result = & $powershell -NoProfile -ExecutionPolicy RemoteSigned -STA -File $wizard -CheckStartup
           if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Call Bridge network wizard initialized') { throw 'Network wizard startup failed' }
+      - name: Check Windows firewall diagnostics
+        shell: pwsh
+        run: |
+          $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
+          $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $result = & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $settings -Action Status
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
+          if (!(Test-Path $iscc)) { throw 'ISCC.exe not found' }
+          & $iscc windows/CallBridge.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-windows-x64
+          path: windows/output/*.exe
+          if-no-files-found: error
+)) { throw 'Firewall profile diagnostic failed' }
       - name: Build installer
         shell: pwsh
         run: |

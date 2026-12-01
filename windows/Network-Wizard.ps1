@@ -83,9 +83,16 @@ $enable.add_Click({
   if([Windows.Forms.MessageBox]::Show("Разрешить TCP 8765 только в частной локальной сети для $ip ? Остановите сервер перед продолжением.",'Подтверждение','YesNo','Question') -ne 'Yes'){return}
   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $script=Join-Path $PSScriptRoot 'Network-Settings.ps1'
-  $proc=Start-Process (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"' + $script + '"'),'-Action','Enable','-Address',$ip,'-ExpectedSid',$sid,'-Confirmed') -Wait -PassThru
+  $arguments='-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -STA -File "{0}" -Action Enable -Address {1} -ExpectedSid {2} -Confirmed -ShowErrors' -f $script,$ip,$sid
+  try {
+   $proc=Start-Process (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList $arguments -Wait -PassThru
+  } catch {
+   throw ('Не удалось запустить настройку с правами администратора. '+$_.Exception.Message)
+  }
   Update-State
-  if($proc.ExitCode -ne 0 -or !(Test-Path -LiteralPath $flag)){throw 'Настройка не завершена. Проверьте права и частную сеть.'}
+  if($proc.ExitCode -eq 2){return}
+  if($proc.ExitCode -ne 0){throw ('Windows завершила настройку с кодом '+$proc.ExitCode+'. Проверьте разрешение на запуск PowerShell и повторите попытку.')}
+  if(!(Test-Path -LiteralPath $flag)){throw 'Настройка завершилась без сохранения параметров локальной сети.'}
   $status.Text='Сеть настроена. Перезапустите Call Bridge и подтвердите доверие на устройствах.'
  }catch{Show-Error $_.Exception.Message}
 })
