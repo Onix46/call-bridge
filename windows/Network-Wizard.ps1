@@ -9,7 +9,7 @@ $ca=Join-Path $data 'callbridge-ca.cer'
 $flag=Join-Path $data 'lan-enabled.json'
 $form=New-Object Windows.Forms.Form
 $form.Text='Call Bridge — настройка сети'
-$form.ClientSize=New-Object Drawing.Size(550,445)
+$form.ClientSize=New-Object Drawing.Size(550,510)
 $form.StartPosition='CenterScreen'
 $form.FormBorderStyle='FixedDialog'
 $form.MaximizeBox=$false
@@ -34,7 +34,9 @@ $export=Add-Button 'Сохранить открытый CA' 280 207 245
 $null=Add-Label '3. Разрешите локальные соединения. Windows запросит подтверждение администратора. Затем перезапустите Call Bridge.' 24 256 500 55
 $enable=Add-Button 'Включить локальную сеть' 24 315 245
 $close=Add-Button 'Закрыть' 380 315 145
-$status=Add-Label '' 24 365 500 68
+$trust=Add-Button 'Доверять на этом ПК' 24 365 245
+$null=Add-Label 'Для браузера в текущей учётной записи Windows.' 280 363 245 45
+$status=Add-Label '' 24 425 500 68
 function Refresh-Addresses {
  $list.Items.Clear()
  $ips=@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
@@ -50,6 +52,7 @@ function Update-State {
  $hasCert=(Test-Path (Join-Path $data 'tls-cert.pem')) -or (Test-Path (Join-Path $data 'tls-key.pem'))
  $create.Enabled=$selected -and !$hasCert
  $export.Enabled=Test-Path -LiteralPath $ca
+ $trust.Enabled=$selected -and $hasCert -and $export.Enabled
  $enable.Enabled=$selected -and $hasCert -and !(Test-Path -LiteralPath $flag)
  $status.Text=if(!$list.Items.Count){'Частная сеть не найдена. Проверьте подключение Windows.'}elseif(Test-Path -LiteralPath $flag){'Настройка сети уже сохранена. Перезапустите сервер; доверие на устройствах необходимо подтвердить отдельно.'}elseif($hasCert){'Сертификат найден. Проверьте адрес и включите сеть.'}else{'Выберите адрес и подготовьте сертификат.'}
 }
@@ -74,6 +77,34 @@ $export.add_Click({
    $status.Text='Сохранён только открытый сертификат. Сверьте его отпечаток перед установкой доверия.'
   }
  }catch{Show-Error 'Не удалось сохранить сертификат.'}
+})
+$trust.add_Click({
+ $store=$null
+ $certificate=$null
+ try{
+  $ip=[string]$list.SelectedItem
+  $result=& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip '--trust-root' 2>&1
+  if($LASTEXITCODE -ne 0){throw 'Сертификат мастера отсутствует или не соответствует адресу и сертификату шлюза.'}
+  $root=($result -join [Environment]::NewLine) | ConvertFrom-Json
+  $bytes=[Convert]::FromBase64String($root.certificate)
+  $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+  $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
+  $store.Open('ReadOnly')
+  $present=$store.Certificates.Find('FindByThumbprint',$certificate.Thumbprint,$false).Count -gt 0
+  $store.Close()
+  if(!$present){
+   $message="Добавить корневой сертификат этого шлюза Call Bridge в доверенные сертификаты текущего пользователя Windows? Это влияет на программы, использующие это хранилище."+[Environment]::NewLine+[Environment]::NewLine+"SHA-256: "+$root.fingerprint
+   if([Windows.Forms.MessageBox]::Show($form,$message,'Call Bridge — доверие к сертификату','YesNo','Question') -ne 'Yes'){return}
+   $store.Open('ReadWrite')
+   $store.Add($certificate)
+   if($store.Certificates.Find('FindByThumbprint',$certificate.Thumbprint,$false).Count -eq 0){throw 'Windows не сохранила доверие к сертификату.'}
+  }
+  $status.Text='Сертификат доверен в текущей учётной записи. Перезапустите браузер и подключите виджет.'
+ }catch{Show-Error $_.Exception.Message}
+ finally{
+  if($store){$store.Close()}
+  if($certificate){$certificate.Dispose()}
+ }
 })
 $enable.add_Click({
  try{
