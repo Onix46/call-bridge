@@ -1,25 +1,27 @@
-[Setup]
+﻿[Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Server
-AppVersion=0.34.0
+AppVersion=0.44.0
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.34.0-x64
+OutputBaseFilename=CallBridge-Setup-0.44.0-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Server
+[Languages]
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; WorkingDir: "{app}"
-Name: "{group}\Data folder"; Filename: "{app}\Open-Data.cmd"
+Name: "{group}\Папка данных"; Filename: "{app}\Open-Data.cmd"
 Name: "{userdesktop}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; Tasks: desktopicon
 Name: "{userstartup}\Call Bridge"; Filename: "{app}\Start-CallBridge.cmd"; WorkingDir: "{app}"; Tasks: autostart
-Name: "{group}\Network status"; Filename: "powershell.exe"; Parameters: "-NoProfile -File ""{app}\Network-Settings.ps1"" -Action Status"; WorkingDir: "{app}"
+Name: "{group}\Состояние сети"; Filename: "powershell.exe"; Parameters: "-NoProfile -File ""{app}\Network-Settings.ps1"" -Action Status"; WorkingDir: "{app}"
 [Tasks]
-Name: "autostart"; Description: "Start Call Bridge when signing in to Windows"; Flags: unchecked
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "autostart"; Description: "Запускать Call Bridge при входе в Windows"; Flags: unchecked
+Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; Flags: unchecked
