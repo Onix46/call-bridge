@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference='Stop'
+﻿param([switch]$CheckStartup)
+$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -82,13 +83,17 @@ $enable.add_Click({
   if([Windows.Forms.MessageBox]::Show("Разрешить TCP 8765 только в частной локальной сети для $ip ? Остановите сервер перед продолжением.",'Подтверждение','YesNo','Question') -ne 'Yes'){return}
   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $script=Join-Path $PSScriptRoot 'Network-Settings.ps1'
-  $proc=Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-File',('"' + $script + '"'),'-Action','Enable','-Address',$ip,'-ExpectedSid',$sid,'-Confirmed') -Wait -PassThru
+  $proc=Start-Process (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"' + $script + '"'),'-Action','Enable','-Address',$ip,'-ExpectedSid',$sid,'-Confirmed') -Wait -PassThru
   Update-State
   if($proc.ExitCode -ne 0 -or !(Test-Path -LiteralPath $flag)){throw 'Настройка не завершена. Проверьте права и частную сеть.'}
   $status.Text='Сеть настроена. Перезапустите Call Bridge и подтвердите доверие на устройствах.'
  }catch{Show-Error $_.Exception.Message}
 })
 $close.add_Click({$form.Close()})
-Refresh-Addresses
-[void]$form.ShowDialog()
-$form.Dispose()
+try {
+ Refresh-Addresses
+ if($CheckStartup){Write-Output 'Call Bridge network wizard initialized'; return}
+ [void]$form.ShowDialog()
+}finally{
+ $form.Dispose()
+}

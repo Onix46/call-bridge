@@ -61,7 +61,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
           Pop-Location
           Copy-Item extension windows/stage/extension -Recurse
-          Copy-Item windows/Start-CallBridge.cmd,windows/Open-Data.cmd,windows/README.md,windows/Prepare-Network.ps1,windows/Network-Settings.ps1,windows/Network-Wizard.ps1,windows/New-LocalCertificate.ps1 windows/stage
+          Copy-Item windows/Start-CallBridge.cmd,windows/Start-NetworkWizard.cmd,windows/Open-Data.cmd,windows/README.md,windows/Prepare-Network.ps1,windows/Network-Settings.ps1,windows/Network-Wizard.ps1,windows/New-LocalCertificate.ps1 windows/stage
       - name: Check network preparation script syntax
         shell: pwsh
         run: |
@@ -78,6 +78,14 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+      - name: Check packaged wizard startup in Windows PowerShell
+        shell: pwsh
+        run: |
+          $wizard = (Resolve-Path windows/stage/Network-Wizard.ps1).Path
+          if (!(Test-Path windows/stage/Start-NetworkWizard.cmd)) { throw 'Missing network wizard launcher' }
+          $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $result = & $powershell -NoProfile -ExecutionPolicy RemoteSigned -STA -File $wizard -CheckStartup
+          if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Call Bridge network wizard initialized') { throw 'Network wizard startup failed' }
       - name: Build installer
         shell: pwsh
         run: |
