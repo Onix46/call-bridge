@@ -1,24 +1,94 @@
 ﻿$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
 $data=Join-Path $env:LOCALAPPDATA 'CallBridge'
-$ips=@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
- $_.AddressState -eq 'Preferred' -and $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' -and
- (Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue).NetworkCategory -eq 'Private'
-} | Select-Object -ExpandProperty IPAddress -Unique)
-if(!$ips.Count){Write-Host 'Нет доверенной частной сети. Проверьте подключение Windows.';return}
-for($i=0;$i -lt $ips.Count;$i++){Write-Host "$($i+1): $($ips[$i])"}
-$choice=1
-if($ips.Count -gt 1){if(![int]::TryParse((Read-Host 'Выберите номер адреса'),[ref]$choice) -or $choice -lt 1 -or $choice -gt $ips.Count){return}}
-$ip=$ips[$choice-1]
-Write-Host "Локальный сервер: https://$($ip):8765"
-if(!(Test-Path (Join-Path $data 'tls-cert.pem')) -and !(Test-Path (Join-Path $data 'tls-key.pem'))){
- if((Read-Host 'Создать локальный сертификат? Введите ДА') -cne 'ДА'){return}
- & (Join-Path $PSScriptRoot 'runtime\node.exe') (Join-Path $PSScriptRoot 'local-server\local-certificate.mjs') $data $ip
- if($LASTEXITCODE -ne 0){throw 'Сертификат не создан.'}
-}
 $node=Join-Path $PSScriptRoot 'runtime\node.exe'
-& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip
-if($LASTEXITCODE -ne 0){throw 'Сертификат не соответствует выбранному адресу.'}
-Write-Host 'Для подключения устройств потребуется доверие к сертификату. Не отключайте проверку TLS.'
-Write-Host 'Остановите сервер перед включением сети. Windows запросит разрешение администратора.'
-if((Read-Host 'Перейти к включению сети? Введите ДА') -cne 'ДА'){return}
-Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-File',('"' + (Join-Path $PSScriptRoot 'Network-Settings.ps1') + '"'),'-Action','Enable')
+$ca=Join-Path $data 'callbridge-ca.cer'
+$flag=Join-Path $data 'lan-enabled.json'
+$form=New-Object Windows.Forms.Form
+$form.Text='Call Bridge — настройка сети'
+$form.ClientSize=New-Object Drawing.Size(550,445)
+$form.StartPosition='CenterScreen'
+$form.FormBorderStyle='FixedDialog'
+$form.MaximizeBox=$false
+$form.Font=New-Object Drawing.Font('Segoe UI',10)
+function Add-Label($text,$x,$y,$w,$h){
+ $l=New-Object Windows.Forms.Label
+ $l.Text=$text;$l.SetBounds($x,$y,$w,$h);$form.Controls.Add($l);return $l
+}
+function Add-Button($text,$x,$y,$w){
+ $b=New-Object Windows.Forms.Button
+ $b.Text=$text;$b.SetBounds($x,$y,$w,36);$form.Controls.Add($b);return $b
+}
+$title=Add-Label 'Защищённое подключение устройств' 24 20 500 32
+$title.Font=New-Object Drawing.Font('Segoe UI',16,[Drawing.FontStyle]::Bold)
+$null=Add-Label '1. Выберите доверенную частную сеть. Общедоступные сети не разрешены.' 24 65 500 45
+$list=New-Object Windows.Forms.ComboBox
+$list.DropDownStyle='DropDownList';$list.SetBounds(24,111,340,32);$form.Controls.Add($list)
+$refresh=Add-Button 'Обновить' 380 107 145
+$null=Add-Label '2. Создайте индивидуальный сертификат сервера. Существующие сертификаты не заменяются.' 24 158 500 45
+$create=Add-Button 'Подготовить сертификат' 24 207 245
+$export=Add-Button 'Сохранить открытый CA' 280 207 245
+$null=Add-Label '3. Разрешите локальные соединения. Windows запросит подтверждение администратора. Затем перезапустите Call Bridge.' 24 256 500 55
+$enable=Add-Button 'Включить локальную сеть' 24 315 245
+$close=Add-Button 'Закрыть' 380 315 145
+$status=Add-Label '' 24 365 500 68
+function Refresh-Addresses {
+ $list.Items.Clear()
+ $ips=@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+  $_.AddressState -eq 'Preferred' -and $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' -and
+  (Get-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue).NetworkCategory -eq 'Private'
+ } | Select-Object -ExpandProperty IPAddress -Unique)
+ foreach($ip in $ips){[void]$list.Items.Add($ip)}
+ if($ips.Count -eq 1){$list.SelectedIndex=0}
+ Update-State
+}
+function Update-State {
+ $selected=$list.SelectedIndex -ge 0
+ $hasCert=(Test-Path (Join-Path $data 'tls-cert.pem')) -or (Test-Path (Join-Path $data 'tls-key.pem'))
+ $create.Enabled=$selected -and !$hasCert
+ $export.Enabled=Test-Path -LiteralPath $ca
+ $enable.Enabled=$selected -and $hasCert -and !(Test-Path -LiteralPath $flag)
+ $status.Text=if(!$list.Items.Count){'Частная сеть не найдена. Проверьте подключение Windows.'}elseif(Test-Path -LiteralPath $flag){'Настройка сети уже сохранена. Перезапустите сервер; доверие на устройствах необходимо подтвердить отдельно.'}elseif($hasCert){'Сертификат найден. Проверьте адрес и включите сеть.'}else{'Выберите адрес и подготовьте сертификат.'}
+}
+function Show-Error($message){[void][Windows.Forms.MessageBox]::Show($message,'Call Bridge','OK','Error')}
+$list.add_SelectedIndexChanged({Update-State})
+$refresh.add_Click({try{Refresh-Addresses}catch{Show-Error 'Не удалось получить список сетей.'}})
+$create.add_Click({
+ try{
+  $create.Enabled=$false;$status.Text='Создание сертификата…';$form.Refresh()
+  $output=& $node (Join-Path $PSScriptRoot 'local-server\local-certificate.mjs') $data ([string]$list.SelectedItem) 2>&1
+  if($LASTEXITCODE -ne 0){throw 'Не удалось создать сертификат. Существующие файлы не изменены.'}
+  Update-State;$status.Text='Сертификат создан. '+($output -join ' ')
+ }catch{Show-Error $_.Exception.Message;Update-State}
+})
+$export.add_Click({
+ try{
+  $dialog=New-Object Windows.Forms.SaveFileDialog
+  $dialog.FileName='callbridge-ca.cer';$dialog.Filter='Сертификат (*.cer)|*.cer';$dialog.OverwritePrompt=$true
+  if($dialog.ShowDialog() -eq 'OK'){
+   if([IO.Path]::GetFullPath($dialog.FileName) -eq [IO.Path]::GetFullPath($ca)){return}
+   Copy-Item -LiteralPath $ca -Destination $dialog.FileName -Force
+   $status.Text='Сохранён только открытый сертификат. Сверьте его отпечаток перед установкой доверия.'
+  }
+ }catch{Show-Error 'Не удалось сохранить сертификат.'}
+})
+$enable.add_Click({
+ try{
+  $ip=[string]$list.SelectedItem
+  $output=& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip 2>&1
+  if($LASTEXITCODE -ne 0){throw 'Сертификат не соответствует выбранному адресу.'}
+  if([Windows.Forms.MessageBox]::Show("Разрешить TCP 8765 только в частной локальной сети для $ip ? Остановите сервер перед продолжением.",'Подтверждение','YesNo','Question') -ne 'Yes'){return}
+  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $script=Join-Path $PSScriptRoot 'Network-Settings.ps1'
+  $proc=Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-File',('"' + $script + '"'),'-Action','Enable','-Address',$ip,'-ExpectedSid',$sid,'-Confirmed') -Wait -PassThru
+  Update-State
+  if($proc.ExitCode -ne 0 -or !(Test-Path -LiteralPath $flag)){throw 'Настройка не завершена. Проверьте права и частную сеть.'}
+  $status.Text='Сеть настроена. Перезапустите Call Bridge и подтвердите доверие на устройствах.'
+ }catch{Show-Error $_.Exception.Message}
+})
+$close.add_Click({$form.Close()})
+Refresh-Addresses
+[void]$form.ShowDialog()
+$form.Dispose()
