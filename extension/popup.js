@@ -4,7 +4,15 @@ let editing=false,busy=false;
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 async function screen(){
  const {address,token}=await chrome.storage.local.get(['address','token']);
- const {connected}=await chrome.storage.session.get('connected');
+ const {connected,connectionProblem}=await chrome.storage.session.get(['connected','connectionProblem']);
+ const explanations={
+  license:'Сервер отклонил лицензию рабочего места. В личном кабинете проверьте срок подписки и свободные места.',
+  credentials:'Сервер отклонил ключ рабочего места. Проверьте, что это место включено, и создайте новое приглашение.',
+  transport:'Виджет не смог открыть защищённое соединение с сервером. Проверьте, что сервер запущен и браузер доверяет его сертификату.',
+  timeout:'Сервер открыл соединение, но не подтвердил рабочее место. Попробуйте подключиться ещё раз.',
+  disconnected:'Соединение с сервером прервалось. Виджет попробует подключиться снова.'
+ };
+ el('connectionProblem').textContent=explanations[connectionProblem]||'Виджет подключается к серверу…';
  const mode=connectionScreen({address,token,editing});
  for(const id of ['welcome','setup','workspace'])el(id).hidden=id!==mode;
  el('status').textContent=mode!=='workspace'?'Не подключено':connected?'В сети':'Восстановление связи';
@@ -12,6 +20,11 @@ async function screen(){
  el('offline').hidden=!!connected;
  if(mode==='workspace')await render();
 }
+el('retryConnection').onclick=async()=>{
+ msg('');
+ try{const response=await chrome.runtime.sendMessage({type:'retry-connection'});if(!response?.ok)throw Error();msg('Проверяем соединение…');}
+ catch{msg('Фоновая часть виджета не ответила. Перезагрузите расширение на странице расширений браузера.');}
+};
 el('begin').onclick=()=>{editing=true;msg('');screen().then(()=>el('invite').focus());};
 el('back').onclick=()=>{if(busy)return;editing=false;el('invite').value='';el('token').value='';el('address').value='';msg('');screen();};
 async function pair(invitation){
