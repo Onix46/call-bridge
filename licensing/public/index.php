@@ -29,6 +29,7 @@ try {
  if($path==='/v1/activate'){
   if(!is_array($body)||array_keys($body)!==['code']||!is_string($body['code']))reply(400,['error'=>'Invalid request']);
   $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  if(!(new AuthSecurity($db))->allow('activation-code-ip',$_SERVER['REMOTE_ADDR']??'unknown',30,600))reply(429,[]);
   reply(200,(new ActivationService($db))->redeem($body['code']));
  }
  if(!is_array($body)||array_keys($body)!==['seat']||!is_string($body['seat']))reply(400,['error'=>'Invalid request']);
