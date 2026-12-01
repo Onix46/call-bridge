@@ -14,7 +14,7 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license){
  const css=readFileSync(new URL('./admin.css',import.meta.url),'utf8');
  const js=readFileSync(new URL('./admin.js',import.meta.url),'utf8');
  const app=http.createServer(async(req,res)=>{
- const send=(code,data,type='application/json',headers={})=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer',...headers});res.end(type==='application/json'?JSON.stringify(data):data);};
+ const send=(code,data,type='application/json',headers={})=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'same-origin',...headers});res.end(type==='application/json'?JSON.stringify(data):data);};
  if(req.headers.host!=='127.0.0.1:8766')return send(403,{});
  if(req.method==='GET'&&req.url==='/')return send(200,html,'text/html; charset=utf-8');
  if(req.method==='GET'&&req.url==='/admin.js')return send(200,js,'text/javascript; charset=utf-8');

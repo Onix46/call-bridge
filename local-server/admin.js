@@ -209,7 +209,7 @@ $('excelForm').onsubmit = event => {
   if (!file || !/\.xlsx$/i.test(file.name) || !file.size || file.size > 8 * 1024 * 1024) {
    throw Error('Выберите файл .xlsx размером до 8 МБ');
   }
-  if (setup?.excel.loaded && !confirm('Заменить текущую клиентскую базу этим файлом?')) return;
+  if ((setup?.excel.loaded || setup?.excel.error) && !confirm('Заменить текущую клиентскую базу этим файлом?')) return;
   await updateExcel(async () => {
    const response = await request('/import-excel', file, 'application/octet-stream');
    $('excelForm').reset();

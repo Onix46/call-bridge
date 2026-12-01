@@ -20,6 +20,9 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  assert.equal((await post(p1.token,event)).status,200);await until(()=>a.events.length===2&&b.events.length===2);assert.equal(a.events[1].clients[0].manager,'Manager');
  assert.equal((await (await post(p1.token,event)).json()).duplicate,true);
  assert.equal((await post(p2.token,{...event,id:'event2'})).status,200);await until(()=>a.events.length===3);await pause(100);assert.equal(b.events.length,2);assert.equal(c.events.length,1);
+ const panel=await fetch('http://127.0.0.1:8766/');
+ assert.equal(panel.headers.get('referrer-policy'),'same-origin');
+ assert.equal(panel.headers.get('cache-control'),'no-store');
  const admin=(path,body,headers={})=>fetch('http://127.0.0.1:8766'+path,{
   method:'POST',headers:{Origin:'http://127.0.0.1:8766',Authorization:'Bearer '+secret,'Content-Type':'application/json',...headers},body
  });
