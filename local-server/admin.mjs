@@ -5,19 +5,47 @@ import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
 import {sameToken} from './routing.mjs';
-export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
- let activating=false;
+import {maxExcelBytes} from './clients.mjs';
+export function startAdmin(getConfig,applyConfig,clients,pairing,license){
+ let activating=false, excelBusy=false;
  const secret=randomBytes(32).toString('hex');
  const origin='http://127.0.0.1:8766';
  const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
+ const css=readFileSync(new URL('./admin.css',import.meta.url),'utf8');
  const js=readFileSync(new URL('./admin.js',import.meta.url),'utf8');
  const app=http.createServer(async(req,res)=>{
- const send=(code,data,type='application/json')=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer'});res.end(type==='application/json'?JSON.stringify(data):data);};
+ const send=(code,data,type='application/json',headers={})=>{res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'same-origin',...headers});res.end(type==='application/json'?JSON.stringify(data):data);};
  if(req.headers.host!=='127.0.0.1:8766')return send(403,{});
  if(req.method==='GET'&&req.url==='/')return send(200,html,'text/html; charset=utf-8');
  if(req.method==='GET'&&req.url==='/admin.js')return send(200,js,'text/javascript; charset=utf-8');
+ if(req.method==='GET'&&req.url==='/admin.css')return send(200,css,'text/css; charset=utf-8');
  if(req.method!=='POST'||req.headers.origin!==origin||!sameToken(req.headers.authorization?.replace(/^Bearer /,''),secret))return send(403,{error:'Нет доступа'});
  try{
+ if(req.url==='/trust-certificate'){
+  const root=license.setup().addresses.length?license.trustCertificate?.():null;
+  if(!root)return send(404,{error:'Локальный корневой сертификат недоступен'});
+  return send(200,root.raw,'application/pkix-cert',{'Content-Disposition':'attachment; filename="callbridge-ca.cer"'});
+ }
+ if(req.url==='/import-excel'||req.url==='/reload-excel'){
+  if(excelBusy)return send(409,{error:'Подождите, пока завершится загрузка Excel'});
+  excelBusy=true;
+  try{
+   if(req.url==='/reload-excel')await clients.reload();
+   else{
+    const length=Number(req.headers['content-length']);
+    if(!Number.isSafeInteger(length)||length<1||length>maxExcelBytes)return send(413,{error:'Выберите файл .xlsx размером до 8 МБ'});
+    if(req.headers['content-type']!=='application/octet-stream')return send(415,{error:'Ожидается файл .xlsx'});
+    const chunks=[];let received=0;
+    for await(const chunk of req){
+     received+=chunk.length;
+     if(received>maxExcelBytes)return send(413,{error:'Файл превышает 8 МБ'});
+     chunks.push(chunk);
+    }
+    await clients.importFile(Buffer.concat(chunks,received));
+   }
+   return send(200,clients.status());
+  }finally{excelBusy=false;}
+ }
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
  if(req.url==='/setup-status')return send(200,license.setup());
@@ -51,7 +79,6 @@ export function startAdmin(getConfig,applyConfig,reloadExcel,pairing,license){
  const next=changeConfig(getConfig(),action);
  writeFileSync('local-config.json.tmp',JSON.stringify(next,null,2),{mode:0o600});renameSync('local-config.json.tmp','local-config.json');applyConfig(next);return send(200,next);
  }
- if(req.url==='/reload-excel')return send(200,{count:await reloadExcel()});
  return send(404,{});
  }catch(e){return send(400,{error:String(e.message).slice(0,200)});}
  });
