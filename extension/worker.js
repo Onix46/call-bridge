@@ -1,4 +1,4 @@
-import {appendCall,connectionProblem} from './widget.mjs';
+import {appendCall,connectionProblem,showCallWindow} from './widget.mjs';
 let socket,connecting=false,epoch=0,queue=Promise.resolve();
 const enqueue=fn=>{queue=queue.catch(()=>{}).then(fn);return queue;};
 async function connect(){
@@ -22,7 +22,11 @@ async function connect(){
  if(/^test:[a-f0-9-]{36}$/.test(m.id)&&socket===ws&&ws.readyState===1)ws.send('received:'+m.id);
  await chrome.action.setBadgeText({text:'!'});
  if(generation!==epoch)return;
- await chrome.notifications.create(m.id,{type:'basic',iconUrl:'icon.png',title:(m.source||'Телефон')+': '+(m.clients[0]?.name||m.name||'Неизвестный абонент'),message:[m.phone||'Номер скрыт',...m.clients.map(c=>[c.company,c.manager,c.note].filter(Boolean).join(' · '))].join('\n').slice(0,500)});
+ try { await showCallWindow(chrome); }
+ catch {
+  if(generation!==epoch)return;
+  await chrome.notifications.create(m.id,{type:'basic',iconUrl:'icon.png',title:(m.source||'Телефон')+': '+(m.clients[0]?.name||m.name||'Неизвестный абонент'),message:[m.phone||'Номер скрыт',...m.clients.map(c=>[c.company,c.manager,c.note].filter(Boolean).join(' · '))].join('\n').slice(0,500)});
+ }
  });
  ws.onclose=e=>{
  clearTimeout(deadline);clearInterval(heartbeat);
@@ -34,13 +38,24 @@ async function connect(){
  finally{connecting=false;if(generation!==epoch)connect();}
 }
 async function clearNotifications(){const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));}
-chrome.notifications.onClicked.addListener(id=>{chrome.notifications.clear(id).catch(()=>{});(async()=>{try{if(chrome.action.openPopup){await chrome.action.openPopup();return;}}catch{}await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')});})().catch(()=>{});});
+chrome.notifications.onClicked.addListener(id=>{
+ chrome.notifications.clear(id).catch(()=>{});
+ enqueue(()=>showCallWindow(chrome,{focusExisting:true})).catch(async()=>{
+  try{await chrome.action.openPopup();}catch{await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')});}
+ }).catch(()=>{});
+});
 chrome.alarms.onAlarm.addListener(connect);chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();});
-chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{await chrome.storage.session.clear();await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
+chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{const {callWindowId}=await chrome.storage.session.get('callWindowId');if(Number.isInteger(callWindowId))await chrome.windows.remove(callWindowId).catch(()=>{});await chrome.storage.session.clear();await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
 chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
- if(message?.type!=='retry-connection'||sender.id!==chrome.runtime.id)return;
- connect();
- reply({ok:true});
+ if(sender.id!==chrome.runtime.id)return;
+ if(message?.type==='retry-connection'){
+  connect();
+  reply({ok:true});
+ }
+ if(message?.type==='open-call-window'){
+  enqueue(()=>showCallWindow(chrome,{focusExisting:true})).then(()=>reply({ok:true}),()=>reply({ok:false}));
+  return true;
+ }
 });

@@ -37,12 +37,15 @@ async function parseClients(buffer) {
  await book.xlsx.load(buffer);
  const sheet = book.worksheets[0];
  if (!sheet) throw Error('В файле Excel нет листов');
+ const hasCrmId = ['id в crm', 'crm id'].includes(sheet.getCell('F1').text.trim().toLowerCase());
  const clients = new Map();
  sheet.eachRow((row, i) => {
   if (i === 1) return;
   const number = normalize(row.getCell(1).text);
   if (!number) return;
   const item = {name:row.getCell(2).text, company:row.getCell(3).text, note:row.getCell(4).text, manager:row.getCell(5).text};
+  const crmId = hasCrmId ? row.getCell(6).text.trim() : '';
+  if (crmId) item.crmId = crmId;
   if (!clients.has(number)) clients.set(number, []);
   clients.get(number).push(item);
  });

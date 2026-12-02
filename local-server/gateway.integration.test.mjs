@@ -17,7 +17,7 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  const event={id:'event1',phone:'+79000000000',time:Date.now()};
  const post=(token,data)=>fetch('http://127.0.0.1:8765/call',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});
  assert.equal((await post(w1.token,event)).status,401);
- assert.equal((await post(p1.token,event)).status,200);await until(()=>a.events.length===2&&b.events.length===2);assert.equal(a.events[1].clients[0].manager,'Manager');
+ assert.equal((await post(p1.token,event)).status,200);await until(()=>a.events.length===2&&b.events.length===2);assert.equal(a.events[1].clients[0].manager,'Manager');assert.equal('crmId' in a.events[1].clients[0],false);
  assert.equal((await (await post(p1.token,event)).json()).duplicate,true);
  assert.equal((await post(p2.token,{...event,id:'event2'})).status,200);await until(()=>a.events.length===3);await pause(100);assert.equal(b.events.length,2);assert.equal(c.events.length,1);
  const panel=await fetch('http://127.0.0.1:8766/');
@@ -38,6 +38,8 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  assert.equal((await upload(Buffer.from('invalid'))).status,400);
  assert.deepEqual(await readFile(excelPath),oldExcel);
  sheet.getRow(2).getCell(5).value='New manager';
+ sheet.getCell('F1').value='ID в CRM';
+ sheet.getCell('F2').value='00129';
  sheet.addRow(['+79000000000','Second match']);
  const replacement=Buffer.from(await book.xlsx.writeBuffer());
  assert.deepEqual(await (await upload(replacement)).json(),{loaded:true,count:1,error:false});
@@ -49,6 +51,8 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  await until(()=>a.events.length===4&&b.events.length===3);
  assert.deepEqual(a.events[3].clients.map(client=>client.name),['Demo','Second match']);
  assert.equal(a.events[3].clients[0].manager,'New manager');
+ assert.equal(a.events[3].clients[0].crmId,'00129');
+ assert.equal('crmId' in a.events[3].clients[1],false);
  const testCall=await admin('/test-call','{}');
  assert.equal(testCall.status,200);
  assert.deepEqual(await testCall.json(),{count:3});

@@ -4,3 +4,12 @@
 .updates{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:12px}
 .updates p{margin:8px 0 0;line-height:1.45}
 .updates a{display:inline-block;margin-top:8px;color:LinkText}
+
+.header-actions,.call-actions{display:flex;gap:6px;align-items:center}
+.call-window{width:auto;min-width:290px}
+.call-window header{position:sticky;top:0;background:Canvas;z-index:1}
+.call-window #workspace details,.call-window .updates,.call-window #openCallWindow{display:none}
+.call-field{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:6px 0}
+.call-field > div{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.call-field .number{margin:0}
+.call-field button{flex-shrink:0}
