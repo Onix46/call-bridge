@@ -46,14 +46,7 @@ release=$(mktemp -d "$private/app-$sha.XXXXXXXX")
 mv "$stage/app/"* "$release/"
 # Apache serves only these three files; no repository, database or credentials are copied.
 printf '%s\n' '<?php' 'ini_set("display_errors", "0");' "header('X-Call-Bridge-Release: $sha');" "require '$release/config.php';" 'try { cbHostConfig(); } catch (Throwable $e) { http_response_code(503); exit("Service unavailable"); }' "require '$release/public/index.php';" > "$stage/index.php"
-cat > "$stage/.htaccess" <<'EOF'
-Options -Indexes
-DirectoryIndex index.php
-RewriteEngine On
-RewriteRule ^site\.php$ index.php [L]
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteRule ^ index.php [L]
-EOF
+cp "$release/public/.htaccess" "$stage/.htaccess"
 cp "$release/public/site.css" "$stage/site.css"
 cp "$release/public/site-motion.js" "$stage/site-motion.js"
 "$php" -l "$stage/index.php"
@@ -76,6 +69,16 @@ for asset in site.css site-motion.js; do
  curl --fail --silent --show-error --max-time 20 -o "$stage/remote-$asset" "https://xn--80ab3bgmd.xn--p1ai/$asset?v=$sha"
  cmp "$stage/$asset" "$stage/remote-$asset"
 done
+# An unregistered bearer must reach the licensing code without issuing a lease.
+probe_token=$("$php" -r 'echo bin2hex(random_bytes(32));')
+probe_status=$(curl --silent --show-error --max-time 20 -o "$stage/lease-probe" -w '%{http_code}' \
+ -H 'Content-Type: application/json' -H "Authorization: Bearer $probe_token" \
+ --data '{"seat":"f065338a-a5ed-476f-8bf5-93fc53b06a15"}' \
+ https://xn--80ab3bgmd.xn--p1ai/v1/lease)
+if [[ "$probe_status" != 403 ]] || ! grep -Fxq '{"error":"Invalid credentials"}' "$stage/lease-probe"; then
+ echo "License endpoint check failed (HTTP $probe_status)" >&2
+ false
+fi
 printf '%s\n' "$sha" > "$private/published-sha"
 trap - ERR
 echo "Published $sha; backup $backup"

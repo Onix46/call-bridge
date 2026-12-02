@@ -1,5 +1,8 @@
 Options -Indexes
+DirectoryIndex index.php
 RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^site\.php$ index.php [L]
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ index.php [L]
-RewriteRule ^site\.php$ index.php [L]
