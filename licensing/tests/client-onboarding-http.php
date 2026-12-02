@@ -6,7 +6,7 @@ if (!isset($db) || PHP_SAPI !== 'cli' || getenv('CB_INTEGRATION_TEST') !== '1') 
  throw new RuntimeException('Run through the isolated MySQL integration test');
 }
 
-function checkClientOnboardingHttp(): void {
+function checkClientOnboardingHttp(PDO $db): void {
  $portProbe = stream_socket_server('tcp://127.0.0.1:0');
  $listen = stream_socket_get_name($portProbe, false);
  fclose($portProbe);
@@ -100,7 +100,8 @@ function checkClientOnboardingHttp(): void {
   check(str_contains($confirmed,'Подключение подтверждено'), 'HTTP client approves its installation');
   [$status,$json] = $request('/v1/device/poll', null, $poll);
   check($status === 200, 'HTTP gateway receives installation credentials');
-  $token = json_decode($json, true, 8, JSON_THROW_ON_ERROR)['token'];
+  $credentials = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
+  $token = $credentials['token'];
   check($next('Установите Call Bridge Server'), 'HTTP approval alone leaves installation pending');
 
   $times = array_fill_keys(Onboarding::FIELDS,0);
@@ -122,6 +123,46 @@ function checkClientOnboardingHttp(): void {
   [$status,$wizard] = $request('/account/onboarding');
   check($status === 200 && str_contains($wizard, '<details><summary>Настройка завершена</summary>')
    && !str_contains($wizard, '<h3>'), 'HTTP completion collapses to a summary');
+
+  // Age only this synthetic installation instead of waiting for the offline threshold.
+  $age = $db->prepare('UPDATE installation_onboarding SET gateway=?,phone=?,widget=? WHERE installation_id=?');
+  $now = time();
+  $overdue = $now - 25*3600;
+  $setPresence = static function(int $gateway,int $phone,int $widget) use ($age,$credentials): void {
+   $age->execute([$gateway,$phone,$widget,$credentials['installation']]);
+   check($age->rowCount() === 1,'HTTP test aged its own installation');
+  };
+  $checkWarnings = static function(array $expected, string $test) use ($request): void {
+   [$status,$wizard] = $request('/account/onboarding');
+   $warningPattern = '~<div class="onboarding-offline"><strong>([^<]+)</strong> <time datetime="[^"]+">[^<]+</time>'
+    .' <a class="btn" href="/account/start\?recover=(phone|widget)">Восстановить связь</a></div>~u';
+   preg_match_all($warningPattern, $wizard, $warnings, PREG_SET_ORDER);
+   $actual = array_column($warnings,1,2);
+   check($status === 200 && str_contains($wizard, '<details><summary>Настройка завершена</summary>')
+    && substr_count($wizard,'class="onboarding-offline"') === count($expected) && $actual === $expected, $test);
+  };
+
+  $setPresence($now,$now-5*60,$now);
+  $checkWarnings([], 'HTTP brief phone disconnect keeps setup complete without a warning');
+  $setPresence($now,$overdue,$now);
+  $checkWarnings(['phone'=>'Телефон давно не на связи'], 'HTTP only the overdue phone shows a recovery link');
+  [$status,$recovery] = $request('/account/start?recover=phone');
+  check($status === 200 && str_contains($recovery,'Подключите телефон к локальной Wi-Fi сети'), 'HTTP phone recovery opens phone instructions');
+
+  $setPresence($now,$now,$overdue);
+  $checkWarnings(['widget'=>'Виджет давно не на связи'], 'HTTP only the overdue widget shows a recovery link');
+  [$status,$recovery] = $request('/account/start?recover=widget');
+  check($status === 200 && str_contains($recovery,'Повторить подключение'), 'HTTP widget recovery opens widget instructions');
+
+  $setPresence($now-30*60,$overdue,$overdue);
+  $checkWarnings([], 'HTTP stale gateway suppresses device warnings');
+  $recovered = array_fill_keys(Onboarding::FIELDS,0);
+  $recovered['phone'] = time();
+  check($request('/v1/onboarding', null, $recovered,$token)[0] === 200, 'HTTP recovered phone reports a fresh timestamp without repeating test');
+  $checkWarnings(['widget'=>'Виджет давно не на связи'], 'HTTP recovering phone leaves the widget warning in place');
+  $recovered['widget'] = time();
+  check($request('/v1/onboarding', null, $recovered,$token)[0] === 200, 'HTTP recovered widget reports a fresh timestamp without repeating test');
+  $checkWarnings([], 'HTTP recovery clears warnings while preserving completed setup');
  } finally {
   if (is_resource($server)) {proc_terminate($server); proc_close($server);}
   foreach (new FilesystemIterator($directory) as $file) unlink($file->getPathname());
@@ -129,4 +170,4 @@ function checkClientOnboardingHttp(): void {
  }
 }
 
-checkClientOnboardingHttp();
+checkClientOnboardingHttp($db);
