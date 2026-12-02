@@ -4,8 +4,8 @@ declare(strict_types=1);
 // No access token, temporary signed URL or executable content is stored here.
 final class PilotArtifacts {
  public const APPROVED=[
-  'windows'=>['id'=>15585661168,'sha256'=>'4b5933b561898310a32672e074b204a3081df0d1776b01a0420d13e5dbd2a3e1','commit'=>'555196fefd95498d624f16d95071b454ad6337f3','version'=>'0.52.0','bytes'=>23677427],
+  'windows'=>['id'=>15611300341,'sha256'=>'1501cbf437ccc81a5e2f5340bda9f4a72c0e6bdf1a94a599885394d687300b65','commit'=>'085479de89b78ac93f863acd9a795b687e8bbd75','version'=>'0.54.0','bytes'=>23684309],
   'android'=>['id'=>15598070029,'sha256'=>'f238a04bc3a8586771d572bd28ca8b76f5a2acd4a49b5dd4257d2dc03fe39c42','commit'=>'125f2635bc84a11bf618b36b3ab94c6114cd755a','version'=>'0.52.1','bytes'=>2531700],
-  'widget'=>['id'=>15589333176,'sha256'=>'0addfede761a4849bf717ecb4009e34ecae9ed194bee4c1f7ad62dec93628e89','commit'=>'36a2046a41ee9788e7ff205cc317292c96622456','version'=>'0.53.0','bytes'=>10295]
+  'widget'=>['id'=>15609639240,'sha256'=>'d4971f2c33e4f845a615cd7920e391223ab6946d0b54268ba293b6bd38dda0cb','commit'=>'085479de89b78ac93f863acd9a795b687e8bbd75','version'=>'0.54.0','bytes'=>11539]
  ];
 }
