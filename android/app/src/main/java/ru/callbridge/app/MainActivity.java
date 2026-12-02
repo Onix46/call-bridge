@@ -15,13 +15,17 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 public class MainActivity extends Activity {
+ private static final int REQUEST_CALL_SCREENING = 1;
+ private static final int REQUEST_QR_SCAN = 789;
+ private static final String CALL_SCREENING_GUIDE =
+  "В списке Android выберите Call Bridge и подтвердите выбор. Это нужно для показа входящих звонков в виджете.";
  private SharedPreferences prefs;
  private LinearLayout root,setup,advanced,working;
- private TextView status,roleStatus,contactsStatus;
+ private TextView status,roleStatus,roleGuide,contactsStatus;
  private EditText url,code;
- private Button scan,connect,find,check,disconnect;
+ private Button scan,connect,find,check,disconnect,callScreeningButton;
  private LocalDiscovery discovery;
- private boolean busy=false;
+ private boolean busy=false,pendingCallScreening=false;
  private int generation=0;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean alive(){return !isFinishing()&&!isDestroyed();}
@@ -41,7 +45,12 @@ public class MainActivity extends Activity {
  private void refresh(){
   boolean p=paired();setup.setVisibility(p?View.GONE:View.VISIBLE);working.setVisibility(p?View.VISIBLE:View.GONE);
   RoleManager r=getSystemService(RoleManager.class);
-  roleStatus.setText(r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)?"Определение звонков: разрешено":"Определение звонков: требуется разрешение");
+  boolean granted=r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+  boolean available=r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING);
+  roleStatus.setText(granted?"Определение звонков: Call Bridge выбран":
+   available?"Определение звонков: выберите Call Bridge":"Эта версия Android не предлагает выбор определителя звонков.");
+  roleGuide.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
+  callScreeningButton.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
   contactsStatus.setText(checkSelfPermission(android.Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED?"Контакты: доступ разрешён":"Контакты: доступ не предоставлен (необязательно)");
  }
  @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null){refresh();if(paired())PhonePresence.start(this);}}
@@ -70,17 +79,42 @@ public class MainActivity extends Activity {
    String[] choices=addresses.toArray(new String[0]);new AlertDialog.Builder(this).setTitle("Найденные серверы").setItems(choices,(d,i)->verifyServer(choices[i],true)).setNegativeButton("Отмена",null).show();
   });
  }
+ @Override public void onWindowFocusChanged(boolean hasFocus){
+  super.onWindowFocusChanged(hasFocus);
+  if(hasFocus&&pendingCallScreening)requestCallScreening();
+ }
+ private void requestCallScreening(){
+  pendingCallScreening=false;
+  RoleManager roles=getSystemService(RoleManager.class);
+  if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)
+    ||roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)){
+   refresh();
+   return;
+  }
+  try{
+   startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),REQUEST_CALL_SCREENING);
+  }catch(ActivityNotFoundException e){
+   message("Откройте настройки Android: Приложения по умолчанию → Определитель номера и спам. Выберите Call Bridge.");
+  }
+ }
  private void scanQr(){
   if(busy)return;
-  Intent i=new Intent(this,com.journeyapps.barcodescanner.CaptureActivity.class);i.setAction("com.google.zxing.client.android.SCAN");i.putExtra("SCAN_FORMATS","QR_CODE");i.putExtra("BEEP_ENABLED",false);startActivityForResult(i,789);
+  Intent i=new Intent(this,com.journeyapps.barcodescanner.CaptureActivity.class);i.setAction("com.google.zxing.client.android.SCAN");i.putExtra("SCAN_FORMATS","QR_CODE");i.putExtra("BEEP_ENABLED",false);startActivityForResult(i,REQUEST_QR_SCAN);
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);refresh();
-  if(request!=789||result!=RESULT_OK||data==null||busy)return;
+  if(request==REQUEST_CALL_SCREENING){
+   RoleManager roles=getSystemService(RoleManager.class);
+   boolean granted=roles!=null&&roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+   message(granted?"Call Bridge выбран для определения входящих звонков.":
+    "Call Bridge пока не выбран. Нажмите «Разрешить определение звонков» и выберите Call Bridge в списке Android.");
+   return;
+  }
+  if(request!=REQUEST_QR_SCAN||result!=RESULT_OK||data==null||busy)return;
   try{String raw=data.getStringExtra("SCAN_RESULT");if(raw==null||raw.length()>2048)throw new Exception();
    JSONObject j=new JSONObject(raw);if(j.getInt("v")!=1||!"phones".equals(j.getString("kind")))throw new Exception();
    String address=validAddress(j.getString("address")),invitation=j.getString("code");if(!invitation.matches("[a-f0-9]{32}"))throw new Exception();
-   new AlertDialog.Builder(this).setTitle("Подключить телефон?").setMessage("Локальный сервер: "+address).setPositiveButton("Подключить",(d,i)->pair(address,invitation)).setNegativeButton("Отмена",null).show();
+   new AlertDialog.Builder(this).setTitle("Подключить телефон?").setMessage("Локальный сервер: "+address+"\n\nЕсли Android предложит выбрать определитель звонков, отметьте Call Bridge и подтвердите выбор.").setPositiveButton("Подключить",(d,i)->pair(address,invitation)).setNegativeButton("Отмена",null).show();
   }catch(Exception e){message("Некорректный QR-код Call Bridge.");}
  }
  private void pair(String raw,String invitation){
@@ -100,7 +134,21 @@ public class MainActivity extends Activity {
     prefs.edit().putString("url",address).putString("token",received).apply();
     PhonePresence.start(this);
    }
-   runOnUiThread(()->{if(!alive()||g!=generation)return;setBusy(false);if(received!=null){code.setText("");url.setText("");advanced.setVisibility(View.GONE);refresh();message("Телефон привязан. Разрешите определение звонков.");}else message("Подключение не выполнено. Проверьте сертификат и срок действия приглашения.");});
+   runOnUiThread(()->{
+    if(!alive()||g!=generation)return;
+    setBusy(false);
+    if(received==null){
+     message("Подключение не выполнено. Проверьте сертификат и срок действия приглашения.");
+     return;
+    }
+    code.setText("");
+    url.setText("");
+    advanced.setVisibility(View.GONE);
+    refresh();
+    message("Телефон привязан.");
+    pendingCallScreening=true;
+    if(hasWindowFocus())requestCallScreening();
+   });
   }).start();
  }
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);refresh();}
@@ -120,7 +168,8 @@ public class MainActivity extends Activity {
   button(working,"Отправить тестовый звонок",true,()->{if(!busy&&paired()){Delivery.enqueue(this,"+79000000000");message("Тестовое событие поставлено в очередь. Проверьте виджет.");}});
   disconnect=button(working,"Отключить телефон",false,()->{if(busy)return;new AlertDialog.Builder(this).setTitle("Отключить телефон?").setMessage("Для повторного подключения понадобится новое приглашение.").setPositiveButton("Отключить",(d,i)->{generation++;prefs.edit().remove("url").remove("token").apply();PhonePresence.stop(this);refresh();message("Телефон отключён на этом устройстве.");}).setNegativeButton("Отмена",null).show();});
   LinearLayout permissions=section();text(permissions,"2. Разрешения Android",20,true);roleStatus=text(permissions,"",14,false);
-  button(permissions,"Разрешить определение звонков",true,()->{RoleManager r=getSystemService(RoleManager.class);if(r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)&&!r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING))startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),1);else refresh();});
+  roleGuide=text(permissions,CALL_SCREENING_GUIDE,14,false);
+  callScreeningButton=button(permissions,"Разрешить определение звонков",true,this::requestCallScreening);
   contactsStatus=text(permissions,"",14,false);button(permissions,"Разрешить доступ к контактам",false,()->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},2));
   text(root,"Звонки остаются обычными SIM-звонками. Рабочие данные передаются только локальному серверу.",13,false);refresh();
  }
