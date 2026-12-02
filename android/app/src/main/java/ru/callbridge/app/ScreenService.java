@@ -5,6 +5,6 @@ public class ScreenService extends CallScreeningService {
  if(d.getCallDirection()!=Call.Details.DIRECTION_INCOMING)return;
  respondToCall(d,new CallResponse.Builder().build());
  String number=d.getHandle()==null?"":d.getHandle().getSchemeSpecificPart();
- try{Delivery.enqueue(this,number);}catch(Exception ignored){}
+ try{Delivery.enqueueIncoming(this,number);}catch(Exception ignored){}
  }
 }
