@@ -93,6 +93,32 @@ jobs:
           $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           $result = & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $settings -Action Status
           if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)$')) { throw 'Firewall profile diagnostic failed' }
+      - name: Build and verify the tray launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:windows/stage/CallBridgeTray.exe windows/CallBridgeTray.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Tray compilation failed' }
+          $launch = (Resolve-Path windows/stage/CallBridgeTray.exe).Path
+          $tray = Start-Process $launch -ArgumentList '--background' -PassThru
+          function Test-LocalPanel {
+            try {
+              $response = Invoke-WebRequest http://127.0.0.1:8766/ -TimeoutSec 2
+              return $response.StatusCode -eq 200
+            } catch { return $false }
+          }
+          try {
+            for ($attempt=0; $attempt -lt 40 -and !(Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 250 }
+            if ($tray.HasExited -or !(Test-LocalPanel)) { throw 'Tray did not start the gateway' }
+            $second = Start-Process $launch -ArgumentList '--background' -PassThru
+            if (!$second.WaitForExit(3000) -or $second.ExitCode -ne 0) { throw 'Second launch did not reuse the existing tray' }
+            if (!(Test-LocalPanel)) { throw 'Second launch interrupted the local panel' }
+          } finally {
+            if (!$tray.HasExited) { Stop-Process -Id $tray.Id -ErrorAction Stop }
+          }
+          for ($attempt=0; $attempt -lt 25 -and (Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 200 }
+          if (Test-LocalPanel) { throw 'Gateway remained running after the tray exited' }
       - name: Build installer
         shell: pwsh
         run: |

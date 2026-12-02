@@ -10,6 +10,16 @@ export function launchEnvironment(data,base=process.env,validate=validatedLanAdd
  return env;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{cwd:process.cwd(),env:launchEnvironment(process.cwd()),stdio:'inherit'});
- child.on('error',()=>{process.exitCode=1;});child.on('exit',code=>{process.exitCode=code??1;});
+ const env=launchEnvironment(process.cwd());
+ if(process.argv.includes('--tray')){
+  // The tray owns stdin. Its exit also stops the gateway if Windows terminates it unexpectedly.
+  process.stdin.once('end',()=>process.exit(0));
+  process.stdin.resume();
+  Object.assign(process.env,env,{CALL_BRIDGE_OPEN_ADMIN:''});
+  if(!existsSync('local-config.json'))await import('./init.mjs');
+  await import('./server.mjs');
+ }else{
+  const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{cwd:process.cwd(),env,stdio:'inherit'});
+  child.on('error',()=>{process.exitCode=1;});child.on('exit',code=>{process.exitCode=code??1;});
+ }
 }
