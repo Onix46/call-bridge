@@ -12,8 +12,11 @@ import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,validate} from './routing.mjs';
+import {onboardingReporter} from './onboarding.mjs';
 let config=validate(JSON.parse(readFileSync('local-config.json','utf8')));
-let licensing=existsSync('license-config.json')?createLicenseClient(JSON.parse(readFileSync('license-config.json','utf8'))):null;
+const storedLicense=existsSync('license-config.json')?JSON.parse(readFileSync('license-config.json','utf8')):null;
+let licensing=storedLicense?createLicenseClient(storedLicense):null;
+let onboarding=storedLicense?onboardingReporter(storedLicense):null;
 const development=process.env.CALL_BRIDGE_UNSAFE_TEST_ONLY==='1'&&['127.0.0.1','::1'].includes(process.env.CALL_BRIDGE_BIND||'127.0.0.1');
 const canDeliver=id=>licensing?licensing.valid(id):development;
 const clients = clientDirectory();
@@ -21,11 +24,44 @@ try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
 const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
 const seen=new Map();
-function broadcast(event,allowed){
+const phonePresence=new Map();
+const testAcks=new WeakMap();
+
+function setupRoute() {
+ const cutoff=Date.now()-45*60*1000;
+ const connected=new Set([...sockets.clients].filter(client=>
+  client.readyState===WebSocket.OPEN&&canDeliver(client.workstation)
+ ).map(client=>client.workstation));
+ const allowed=new Set();
+ for(const phone of config.phones){
+  if(phone.enabled===false||(phonePresence.get(phone.token)??0)<=cutoff)continue;
+  for(const id of recipients(config,phone.id))if(connected.has(id))allowed.add(id);
+ }
+ if(allowed.size)onboarding?.mark('route');
+ return allowed;
+}
+
+function reportSetup() {
+ if(config.workstations.some(workstation=>workstation.enabled!==false))onboarding?.mark('workstation');
+ setupRoute();
+ onboarding?.schedule();
+}
+
+function markPhone(phone) {
+ phonePresence.set(phone.token,Date.now());
+ onboarding?.mark('phone');
+ setupRoute();
+}
+
+function testEvent(){
+ return {type:'call',id:'test:'+randomUUID(),source:'Проверка Call Bridge',phone:'Тестовый звонок',name:'Тестовый звонок',time:Date.now(),clients:[]};
+}
+function broadcast(event,allowed,expectAck=false){
  const payload=JSON.stringify(event);
  let count=0;
  for(const client of sockets.clients){
   if(client.readyState!==WebSocket.OPEN||!allowed.has(client.workstation)||!canDeliver(client.workstation))continue;
+  if(expectAck)testAcks.set(client,{id:event.id,expires:Date.now()+120000});
   client.send(payload);
   count++;
  }
@@ -33,7 +69,7 @@ function broadcast(event,allowed){
 }
 function testCall(){
  const allowed=new Set(config.workstations.filter(w=>w.enabled!==false).map(w=>w.id));
- return broadcast({type:'call',id:'test:'+randomUUID(),source:'Проверка Call Bridge',phone:'Тестовый звонок',name:'Тестовый звонок',time:Date.now(),clients:[]},allowed);
+ return broadcast(testEvent(),allowed);
 }
 const pairing=pairingStore();
 const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,res)=>{
@@ -46,9 +82,11 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  if(!req.socket.encrypted&& !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return reply(403,{});
  try{let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>1024)return reply(413,{});}const p=JSON.parse(raw);const result=pairing.consume(p.code,p.kind,config);return result?reply(200,result):reply(403,{error:'Invalid or expired code'});}catch{return reply(400,{});}
  }
- if(req.method!=='POST'||req.url!=='/call')return reply(404,{});
+ if(req.method!=='POST'||!['/call','/phone-presence'].includes(req.url))return reply(404,{});
+ if(req.url==='/phone-presence'&&!req.socket.encrypted&&!development)return reply(403,{});
  const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
  if(!source)return reply(401,{});
+ if(req.url==='/phone-presence'){markPhone(source);return reply(200,{ok:true});}
  try{
  let raw='';for await(const part of req){raw+=part;if(raw.length>4096)return reply(413,{});}
  const p=JSON.parse(raw);
@@ -57,6 +95,7 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  for(const [key,t] of seen)if(Date.now()-t>120000)seen.delete(key);
  if(seen.has(id))return reply(200,{duplicate:true});
  seen.set(id,Date.now());
+ markPhone(source);
  const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:clients.lookup(p.phone)};
  const allowed=new Set(recipients(config,source.id));
  broadcast(event,allowed);
@@ -68,10 +107,21 @@ server.on('upgrade',(req,socket,head)=>{
  sockets.handleUpgrade(req,socket,head,c=>{
  const timer=setTimeout(()=>c.close(1008),5000);
  c.on('error',()=>{});c.on('close',()=>clearTimeout(timer));
+ c.on('pong',()=>{if(c.workstation&&canDeliver(c.workstation)){c.isAlive=true;onboarding?.mark('widget');setupRoute();}});
  c.on('message',async raw=>{
- if(c.workstation){if(raw.toString()==='ping')c.send(JSON.stringify({type:'pong'}));return;}
+ if(c.workstation){
+  const message=raw.toString();
+  if(message==='ping'){c.send(JSON.stringify({type:'pong'}));return;}
+  const ack=testAcks.get(c);
+  if(ack&&ack.expires>Date.now()&&message==='received:'+ack.id&&canDeliver(c.workstation)){
+   testAcks.delete(c);
+   onboarding?.mark('test');
+  }
+  return;
+ }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
- c.workstation=w.id;c.deviceToken=w.token;clearTimeout(timer);c.send(JSON.stringify({type:'ready'}));
+ c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready'}));
+ onboarding?.mark('widget');setupRoute();
  });
  });
 });
@@ -85,11 +135,21 @@ server.listen(8765,bind,()=>{
 });
 
 let deviceFlow=null;
-function installLicense(settings){const next=createLicenseClient(settings);saveActivation(settings);licensing=next;deviceFlow=null;for(const c of sockets.clients)c.terminate();return {activated:true};}
-startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},clients,pairing,{
+function installLicense(settings){
+ const next=createLicenseClient(settings);
+ saveActivation(settings);
+ licensing=next;
+ onboarding=onboardingReporter(settings);
+ deviceFlow=null;
+ for(const c of sockets.clients)c.terminate();
+ reportSetup();
+ return {activated:true};
+}
+startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);reportSetup();},clients,pairing,{
  setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:clients.status().loaded});const tls=tlsStatus(s.addresses);return {...s,addresses:tls.addresses,tls,excel:clients.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,discovery:discoveryRecord(secure,tls.addresses)};},
  trustCertificate,
  testCall,
+ onboardingTest:()=>broadcast(testEvent(),setupRoute(),true),
  status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
@@ -98,3 +158,14 @@ startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of soc
 });
 
 setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();
+
+reportSetup();
+setInterval(reportSetup,60000).unref();
+setInterval(()=>{
+ for(const client of sockets.clients){
+  if(!client.workstation||client.readyState!==WebSocket.OPEN)continue;
+  if(!client.isAlive){client.terminate();continue;}
+  client.isAlive=false;
+  client.ping();
+ }
+},30000).unref();

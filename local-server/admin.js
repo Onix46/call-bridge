@@ -401,3 +401,8 @@ run(async () => {
  renderDevices();
  await Promise.all([refreshSetup(), refreshLicense()]);
 }, text => msg(text + ' — откройте ссылку из консоли шлюза.'));
+
+bind('onboardingTest', async () => {
+ await api('/onboarding-test-call');
+ $('testCallStatus').textContent = 'Звонок отправлен по маршруту. Подтверждение появится в кабинете после получения в виджете.';
+}, error => { $('testCallStatus').textContent = error; });

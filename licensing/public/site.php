@@ -4,13 +4,14 @@ if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1'){http_respons
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
 ini_set('session.use_strict_mode','1');
 session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Lax','path'=>'/']);
 session_start();
 require_once __DIR__.'/../src/AuthSecurity.php';
 require_once __DIR__.'/../src/TrialService.php';
 require_once __DIR__.'/../src/account-mail.php';
+require_once __DIR__.'/../src/onboarding-view.php';
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
 function h(string $s): string {return htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function db(): PDO {return new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);}
@@ -29,7 +30,7 @@ function page(string $title,string $content):never {
  }
  header('Content-Type: text/html; charset=utf-8');
  $home=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/';
- echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=39">'.($home?'<script defer src="/site-motion.js?v=39"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Тарифы</a>'.$nav.'</nav></header><main>'.$content.'</main><footer>Call Bridge · Локальные данные, независимые лицензии · Тестовая версия</footer></body></html>';exit;
+ echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=40">'.(($home||str_contains($content,'id="onboarding"'))?'<script defer src="/site-motion.js?v=40"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Тарифы</a>'.$nav.'</nav></header><main>'.$content.'</main><footer>Call Bridge · Локальные данные, независимые лицензии · Тестовая версия</footer></body></html>';exit;
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $method=$_SERVER['REQUEST_METHOD'];
@@ -139,12 +140,15 @@ if(in_array($path,['/login','/register'],true)){
  $register=$path==='/register';$title=$register?'Регистрация':'Вход';
  page($title,'<section class="auth"><h1>'.$title.'</h1>'.$notice.'<form method="post" action="'.h($path).'">'.csrf().'<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Пароль<input name="password" type="password" autocomplete="'.($register?'new-password':'current-password').'" required minlength="12" maxlength="72"></label><button class="btn">'.$title.'</button></form><p>'.($register?'<a href="/login">Уже есть аккаунт? Войти</a>':'<a href="/register">Создать аккаунт</a> · <a href="/forgot-password">Забыли пароль?</a>').'</p></section>');
 }
-if($path==='/account'){
+if($path==='/account'||($path==='/account/onboarding'&&$method==='GET')){
  $id=requireAccount();
  try{$pdo=db();$verified=(bool)(new AuthSecurity($pdo))->state($id)['verified_at'];if($verified&&$method==='GET'){(new TrialService($pdo))->claim($id);}$q=$pdo->prepare('SELECT a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id=a.id WHERE a.id=?');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);if(!$s){$_SESSION=[];go('/login');}
- $q=$pdo->prepare('SELECT COUNT(*) FROM seat_leases l JOIN installations i ON i.id=l.installation_id WHERE i.account_id=? AND l.expires_at>?');$q->execute([$id,time()]);$used=(int)$q->fetchColumn();$limit=(int)$s['seat_limit'];$active=$limit>0&&(int)$s['valid_until']>time();
+ $limit=(int)$s['seat_limit'];$active=$limit>0&&(int)$s['valid_until']>time();
+ $wizard=onboardingView((new Onboarding($pdo))->forAccount($id,time()),$verified,$active);
+ if($path==='/account/onboarding'){header('Content-Type: text/html; charset=utf-8');echo $wizard;exit;}
+ $q=$pdo->prepare('SELECT COUNT(*) FROM seat_leases l JOIN installations i ON i.id=l.installation_id WHERE i.account_id=? AND l.expires_at>?');$q->execute([$id,time()]);$used=(int)$q->fetchColumn();
  $codeHtml=$code===null?'':'<div class="notice"><strong>Код активации действует 10 минут</strong><input readonly value="'.h($code).'"><p>Скопируйте код сейчас. Повторно он не показывается.</p></div>';
- page('Личный кабинет','<h1>Личный кабинет</h1>'.($active&&$verified?'<p><a class="btn" href="/account/start">Начать работу · Скачать Call Bridge</a></p>':'').'<p><a href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.(!$verified?'<p class="notice">Подтвердите email. <a href="/resend-verification">Отправить письмо повторно</a></p>':'').$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
+ page('Личный кабинет','<h1>Личный кабинет</h1>'.$wizard.($active&&$verified?'<p><a href="/account/start">Загрузки и инструкции</a></p>':'').'<p><a href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
  }catch(Throwable $e){http_response_code(503);page('Ошибка','<h1>Кабинет временно недоступен</h1>');}
 }
 http_response_code(404);page('Не найдено','<h1>Страница не найдена</h1>');

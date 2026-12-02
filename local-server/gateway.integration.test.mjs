@@ -26,6 +26,9 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  const admin=(path,body,headers={})=>fetch('http://127.0.0.1:8766'+path,{
   method:'POST',headers:{Origin:'http://127.0.0.1:8766',Authorization:'Bearer '+secret,'Content-Type':'application/json',...headers},body
  });
+ const heartbeat=token=>fetch('http://127.0.0.1:8765/phone-presence',{method:'POST',headers:{Authorization:'Bearer '+token}});
+ assert.equal((await heartbeat(w1.token)).status,401);
+ assert.equal((await heartbeat(p1.token)).status,200);
  const oldExcel=await readFile(excelPath);
  const upload=body=>admin('/import-excel',body,{'Content-Type':'application/octet-stream'});
  const trust=await admin('/trust-certificate','{}');assert.equal(trust.status,404,await trust.text());
@@ -53,6 +56,11 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  assert.equal(a.events[4].source,'Проверка Call Bridge');
  assert.deepEqual(a.events[4].clients,[]);
  assert.equal((await admin('/test-call','{}',{Authorization:''})).status,403);
+ assert.deepEqual(await (await admin('/onboarding-test-call','{}')).json(),{count:2});
+ await until(()=>a.events.length===6&&b.events.length===5);
+ assert.equal(c.events.length,2);
+ assert.match(a.events[5].id,/^test:/);
+ a.s.send('received:'+a.events[5].id);
  const change=await fetch('http://127.0.0.1:8766/change',{method:'POST',headers:{Origin:'http://127.0.0.1:8766',Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({op:'rotate',kind:'workstations',id:w1.id})});assert.equal(change.status,200);await until(()=>a.s.readyState===WebSocket.CLOSED);
  assert.equal((await fetch('http://127.0.0.1:8766/config',{method:'POST'})).status,403);
 });

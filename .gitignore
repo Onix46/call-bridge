@@ -17,3 +17,6 @@ license-config.json
 
 license-authority.json
 license-config.json.*.tmp
+
+onboarding-*.json
+onboarding-*.json.tmp

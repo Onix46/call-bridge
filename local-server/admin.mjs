@@ -50,6 +50,10 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license){
  }
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
+ if(req.url==='/onboarding-test-call'){
+ const count=license.onboardingTest();
+ return count?send(200,{count}):send(409,{error:'Подключите телефон и виджет и сохраните маршрут между ними.'});
+ }
  if(req.url==='/test-call'){
  const count=license.testCall();
  return count?send(200,{count}):send(409,{error:'Нет рабочих мест в сети. Сначала подключите виджет.'});
