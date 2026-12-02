@@ -1,0 +1,131 @@
+<?php
+declare(strict_types=1);
+
+// Included only by the integration runner after it verifies the isolated test database.
+if (!isset($db) || PHP_SAPI !== 'cli' || getenv('CB_INTEGRATION_TEST') !== '1') {
+ throw new RuntimeException('Run through the isolated MySQL integration test');
+}
+
+function checkClientOnboardingHttp(): void {
+ $portProbe = stream_socket_server('tcp://127.0.0.1:0');
+ $listen = stream_socket_get_name($portProbe, false);
+ fclose($portProbe);
+
+ $directory = sys_get_temp_dir().'/cb-http-'.bin2hex(random_bytes(8));
+ mkdir($directory, 0700);
+ $public = realpath(__DIR__.'/../public');
+ $router = $directory.'/router.php';
+ $mail = $directory.'/mail';
+ file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/index.php', true).';');
+ $server = null;
+ try {
+  $server = proc_open([PHP_BINARY, '-d', 'session.save_path='.$directory, '-d',
+   'sendmail_path=/bin/cat > '.escapeshellarg($mail), '-S', $listen, $router],
+   [0=>['file','/dev/null','r'],1=>['file',$directory.'/server.log','a'],2=>['file',$directory.'/server.log','a']],
+   $public, array_replace(getenv(), [
+    'CB_OPEN_REGISTRATION'=>'1', 'CB_MAIL_ENABLED'=>'1', 'CB_MAIL_FROM'=>'pilot@example.invalid',
+    'CB_PUBLIC_ORIGIN'=>'https://pilot.example.invalid', 'CB_DEVICE_ACTIVATION_ENABLED'=>'1',
+    'CB_TRIAL_ENABLED'=>'1', 'CB_OWNER_ENABLED'=>'1', 'CB_PILOT_PACKAGES_DIR'=>$directory,
+   ]));
+  if (!is_resource($server)) throw new RuntimeException('Could not launch the loopback test site');
+  $ready = false;
+  for ($attempt=0; $attempt<100; $attempt++) {
+   $connection = @stream_socket_client('tcp://'.$listen, $errno, $error, 0.1);
+   if ($connection) {fclose($connection); $ready=true; break;}
+   usleep(20000);
+  }
+  if (!$ready) throw new RuntimeException('Loopback test site did not start');
+
+  $cookie = '';
+  $request = static function(string $path, ?array $form=null, ?array $json=null, string $bearer='') use ($listen, &$cookie): array {
+   $headers = ['Connection: close'];
+   $body = '';
+   if ($cookie && $json === null) $headers[] = 'Cookie: '.$cookie;
+   if ($bearer) $headers[] = 'Authorization: Bearer '.$bearer;
+   if ($form !== null) {
+    $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+    $body = http_build_query($form);
+   }
+   if ($json !== null) {
+    $headers[] = 'Content-Type: application/json';
+    $body = json_encode($json, JSON_THROW_ON_ERROR);
+   }
+   $context = stream_context_create(['http'=>[
+    'method'=>$form === null && $json === null ? 'GET' : 'POST',
+    'header'=>implode("\r\n",$headers), 'content'=>$body, 'ignore_errors'=>true,
+    'follow_location'=>0, 'timeout'=>5,
+   ]]);
+   $response = file_get_contents('http://'.$listen.$path, false, $context);
+   if ($response === false) throw new RuntimeException('HTTP request failed: '.$path);
+   $status = (int)explode(' ', $http_response_header[0], 3)[1];
+   $location = '';
+   foreach ($http_response_header as $header) {
+    if (preg_match('/^Set-Cookie: (PHPSESSID=[^;]+)/i', $header, $match)) $cookie = $match[1];
+    if (stripos($header, 'Location: ')===0) $location = substr($header, 10);
+   }
+   return [$status, $response, $location];
+  };
+  $csrf = static function (string $html): string {
+   if (!preg_match('/name="csrf" value="([a-f0-9]{64})"/', $html, $match)) throw new RuntimeException('Missing CSRF input');
+   return $match[1];
+  };
+  $next = static function(string $step) use ($request): bool {
+   [$status,$html] = $request('/account/onboarding');
+   return $status === 200 && str_contains($html, '<h3>'.$step.'</h3>');
+  };
+
+  [, $registration] = $request('/register');
+  [$status,,$location] = $request('/register', [
+   'csrf'=>$csrf($registration), 'email'=>bin2hex(random_bytes(8)).'@example.invalid', 'password'=>'test-only-password-2030',
+  ]);
+  check($status === 303 && $location === '/account', 'HTTP new client registers');
+  check($request('/account/start')[0] === 403, 'HTTP new client must verify email');
+  $message = is_file($mail) ? file_get_contents($mail) : '';
+  check(preg_match('/Code: ([a-f0-9]{64})/', $message, $code) === 1,'HTTP captures verification email locally');
+  [, $verification] = $request('/verify-email');
+  check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$code[1]])[0] === 303, 'HTTP verification code accepted');
+  check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
+  [$status] = $request('/owner');
+  check($status === 403, 'HTTP client has no owner access');
+
+  $verifier = bin2hex(random_bytes(32));
+  [$status, $json] = $request('/v1/device/start', null, ['challenge'=>hash('sha256', $verifier)]);
+  check($status === 200, 'HTTP gateway starts account sign-in');
+  $device = json_decode($json, true, 8, JSON_THROW_ON_ERROR)['id'];
+  $poll = ['id'=>$device, 'verifier'=>$verifier];
+  check($request('/v1/device/poll', null, $poll)[0] === 202, 'HTTP sign-in waits for browser approval');
+  [, $approval] = $request('/device?id='.$device);
+  [, $confirmed] = $request('/device', ['id'=>$device, 'csrf'=>$csrf($approval)]);
+  check(str_contains($confirmed,'Подключение подтверждено'), 'HTTP client approves its installation');
+  [$status,$json] = $request('/v1/device/poll', null, $poll);
+  check($status === 200, 'HTTP gateway receives installation credentials');
+  $token = json_decode($json, true, 8, JSON_THROW_ON_ERROR)['token'];
+  check($next('Установите Call Bridge Server'), 'HTTP approval alone leaves installation pending');
+
+  $times = array_fill_keys(Onboarding::FIELDS,0);
+  $expected = [
+   ['next'=>'Создайте рабочее место'],
+   ['workstation'=>time(),'next'=>'Установите и подключите виджет'],
+   ['widget'=>time(),'next'=>'Установите приложение Android'],
+   ['phone'=>time(),'next'=>'Проверьте маршрут'],
+   ['route'=>time(),'next'=>'Получите первый тестовый звонок'],
+  ];
+  foreach ($expected as $step) {
+   $label = $step['next'];
+   unset($step['next']);
+   $times = array_replace($times,$step);
+   check($request('/v1/onboarding', null, $times,$token)[0] === 200 && $next($label), 'HTTP onboarding advances to '.$label);
+  }
+  $times['test'] = time();
+  check($request('/v1/onboarding', null, $times,$token)[0] === 200, 'HTTP accepts the technical test timestamp');
+  [$status,$wizard] = $request('/account/onboarding');
+  check($status === 200 && str_contains($wizard, '<details><summary>Настройка завершена</summary>')
+   && !str_contains($wizard, '<h3>'), 'HTTP completion collapses to a summary');
+ } finally {
+  if (is_resource($server)) {proc_terminate($server); proc_close($server);}
+  foreach (new FilesystemIterator($directory) as $file) unlink($file->getPathname());
+  rmdir($directory);
+ }
+}
+
+checkClientOnboardingHttp();

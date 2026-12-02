@@ -63,4 +63,5 @@ check($wizard->forAccount($a,$later)['offline']===[],'phone recovery clears warn
 check($wizard->forAccount($b,$later)['pending']==='server','onboarding isolated between accounts');
 $owner=new OwnerAdmin($db);denied(fn()=>$owner->dashboard($b),'non-owner denied');
 $db->prepare('INSERT INTO owner_admins(account_id) VALUES(?)')->execute([$b]);$owner->setSubscription($b,$a,0,0);denied(fn()=>$lease->issue($i['token'],$s1),'inactive subscription denied');
+require __DIR__.'/client-onboarding-http.php';
 echo "MySQL integration checks completed\n";
