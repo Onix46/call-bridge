@@ -98,9 +98,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:windows/stage/CallBridgeTray.exe windows/CallBridgeTray.cs
+          $source = (Resolve-Path windows/CallBridgeTray.cs).Path
+          $launch = Join-Path (Resolve-Path windows/stage).Path 'CallBridgeTray.exe'
+          & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$launch" $source
           if ($LASTEXITCODE -ne 0) { throw 'Tray compilation failed' }
-          $launch = (Resolve-Path windows/stage/CallBridgeTray.exe).Path
           $tray = Start-Process $launch -ArgumentList '--background' -PassThru
           function Test-LocalPanel {
             try {
