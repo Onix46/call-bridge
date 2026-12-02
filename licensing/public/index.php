@@ -12,6 +12,18 @@ if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['e
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
+if($path==='/v1/widget-version'){
+ if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');reply(405,[]);}
+ header('Access-Control-Allow-Origin: *');
+ require_once __DIR__.'/../src/PilotPackages.php';
+ $packages=new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
+ $package=$packages->getApproved('widget');
+ if(!$package)reply(404,[]);
+ $file=$packages->openVerified($package);
+ if(!$file)reply(503,[]);
+ fclose($file);
+ reply(200,['version'=>$package['version']]);
+}
 if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate','/v1/device/start','/v1/device/poll','/v1/onboarding'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);

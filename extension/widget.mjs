@@ -12,3 +12,40 @@ export function connectionProblem({opened,ready,code,reason}) {
  if(!opened)return 'transport';
  return ready?'disconnected':'timeout';
 }
+
+const pilotOrigin='https://xn--80ab3bgmd.xn--p1ai';
+export const pilotWidgetDownloads=pilotOrigin+'/account/start#widget';
+
+function versionParts(version){
+ if(typeof version!=='string'||!/^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){0,3}$/.test(version))throw Error('Invalid extension version');
+ const parts=version.split('.').map(Number);
+ if(parts.some(part=>part>65535))throw Error('Invalid extension version');
+ return parts;
+}
+
+function isNewer(candidate,installed){
+ const newer=versionParts(candidate),current=versionParts(installed);
+ for(let i=0;i<4;i++){
+  const difference=(newer[i]??0)-(current[i]??0);
+  if(difference!==0)return difference>0;
+ }
+ return false;
+}
+
+export async function checkWidgetUpdate(browser,installed,{request=fetch}={}){
+ const info=await browser.management?.getSelf?.();
+ if(info?.installType==='normal'||info?.installType==='admin'){
+  const result=await browser.runtime.requestUpdateCheck();
+  if(result?.status==='update_available'&&isNewer(result.version,installed))return {state:'update',version:result.version};
+  if(result?.status==='throttled')return {state:'throttled'};
+  if(result?.status==='no_update'||result?.status==='update_available')return {state:'latest'};
+  throw Error('Unknown browser update status');
+ }
+ const response=await request(pilotOrigin+'/v1/widget-version',{
+  credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(6000)
+ });
+ if(response.status===404||response.status===503)return {state:'pilot-unavailable'};
+ if(!response.ok)throw Error('Widget catalog unavailable');
+ const {version}=await response.json();
+ return isNewer(version,installed)?{state:'pilot-update',version}:{state:'pilot-latest'};
+}
