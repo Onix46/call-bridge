@@ -1,0 +1,216 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+internal static class CallBridgeTray
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        bool unattended = Array.IndexOf(args, "--background") >= 0;
+        bool firstInstance;
+        using (var mutex = new Mutex(true, @"Local\CallBridge.Tray.v1", out firstInstance))
+        using (var showPanel = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\CallBridge.Tray.Open.v1"))
+        {
+            if (!firstInstance)
+            {
+                if (!unattended) showPanel.Set();
+                return;
+            }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var tray = new TrayContext(showPanel, !unattended))
+                Application.Run(tray);
+        }
+    }
+
+    private sealed class TrayContext : ApplicationContext
+    {
+        private static readonly Regex LocalPanel = new Regex(@"http://127\.0\.0\.1:8766/#[a-f0-9]{64}$");
+        private static readonly Regex HexSecret = new Regex(@"\b[a-fA-F0-9]{32,}\b");
+        private readonly string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
+        private readonly string dataDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallBridge");
+        private readonly EventWaitHandle showPanel;
+        private readonly NotifyIcon icon;
+        private readonly ContextMenuStrip menu;
+        private readonly ToolStripMenuItem status;
+        private readonly ToolStripMenuItem open;
+        private readonly System.Windows.Forms.Timer timer;
+        private readonly object logLock = new object();
+        private Process gateway;
+        private volatile string panelUrl;
+        private bool openWhenReady;
+
+        internal TrayContext(EventWaitHandle showPanel, bool openOnStart)
+        {
+            this.showPanel = showPanel;
+            status = new ToolStripMenuItem("Запуск шлюза…") { Enabled = false };
+            open = new ToolStripMenuItem("Открыть локальную панель", null, (s, e) => RequestPanel()) { Enabled = false };
+            menu = new ContextMenuStrip();
+            menu.Items.AddRange(new ToolStripItem[] {
+                status, open, new ToolStripSeparator(),
+                new ToolStripMenuItem("Журнал запуска", null, (s, e) => OpenLog()),
+                new ToolStripMenuItem("Перезапустить шлюз", null, (s, e) => StartGateway()),
+                new ToolStripMenuItem("Выход", null, (s, e) => ExitThread())
+            });
+            icon = new NotifyIcon {
+                Icon = SystemIcons.Application, Text = "Call Bridge Server",
+                ContextMenuStrip = menu, Visible = true
+            };
+            icon.DoubleClick += (s, e) => RequestPanel();
+            timer = new System.Windows.Forms.Timer { Interval = 250 };
+            timer.Tick += (s, e) => RefreshStatus();
+            openWhenReady = openOnStart;
+            StartGateway();
+            timer.Start();
+        }
+
+        private string LogPath { get { return Path.Combine(dataDirectory, "gateway-startup.log"); } }
+
+        private void StartGateway()
+        {
+            StopGateway();
+            status.Text = "Запуск шлюза…";
+            open.Enabled = false;
+            try
+            {
+                Directory.CreateDirectory(dataDirectory);
+                File.WriteAllText(LogPath, "", Encoding.UTF8);
+                var start = new ProcessStartInfo {
+                    FileName = Path.Combine(appDirectory, "runtime", "node.exe"),
+                    Arguments = "\"" + Path.Combine(appDirectory, "local-server", "windows-launch.mjs") + "\" --tray",
+                    WorkingDirectory = dataDirectory, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                };
+                gateway = new Process { StartInfo = start };
+                gateway.OutputDataReceived += (sender, eventArgs) => {
+                    if (eventArgs.Data == null) return;
+                    Match match = LocalPanel.Match(eventArgs.Data);
+                    if (match.Success && ReferenceEquals(sender, gateway)) panelUrl = match.Value;
+                };
+                gateway.ErrorDataReceived += (sender, eventArgs) => WriteLog(eventArgs.Data);
+                if (!gateway.Start()) throw new InvalidOperationException("Не удалось запустить шлюз.");
+                gateway.BeginOutputReadLine();
+                gateway.BeginErrorReadLine();
+            }
+            catch (Exception error)
+            {
+                StopGateway();
+                ReportFailure(error.Message);
+            }
+        }
+
+        private void RefreshStatus()
+        {
+            if (showPanel.WaitOne(0)) RequestPanel();
+            if (gateway == null) return;
+            if (gateway.HasExited)
+            {
+                StopGateway();
+                ReportFailure("Процесс шлюза завершился.");
+                return;
+            }
+            string url = panelUrl;
+            if (url == null) return;
+            status.Text = "Шлюз работает";
+            open.Enabled = true;
+            if (openWhenReady)
+            {
+                openWhenReady = false;
+                OpenTarget(url);
+            }
+        }
+
+        private void RequestPanel()
+        {
+            if (gateway == null)
+            {
+                icon.ShowBalloonTip(5000, "Call Bridge Server", "Шлюз остановлен. Откройте меню значка Call Bridge.", ToolTipIcon.Warning);
+                return;
+            }
+            string url = panelUrl;
+            if (url == null) openWhenReady = true;
+            else OpenTarget(url);
+        }
+
+        private void StopGateway()
+        {
+            if (gateway != null)
+            {
+                try
+                {
+                    if (!gateway.HasExited)
+                    {
+                        try { gateway.StandardInput.Close(); }
+                        catch (IOException) {}
+                        if (!gateway.WaitForExit(2000)) gateway.Kill();
+                    }
+                }
+                catch (InvalidOperationException) {}
+                finally
+                {
+                    gateway.Dispose();
+                    gateway = null;
+                }
+            }
+            panelUrl = null;
+        }
+
+        private void ReportFailure(string reason)
+        {
+            WriteLog(reason);
+            status.Text = "Шлюз остановлен";
+            open.Enabled = false;
+            icon.ShowBalloonTip(5000, "Call Bridge Server",
+                "Шлюз остановлен. В меню значка доступны журнал запуска и перезапуск.", ToolTipIcon.Error);
+        }
+
+        private void WriteLog(string line)
+        {
+            if (String.IsNullOrEmpty(line)) return;
+            lock (logLock)
+            {
+                try
+                {
+                    if (!File.Exists(LogPath) || new FileInfo(LogPath).Length < 65536)
+                        File.AppendAllText(LogPath, HexSecret.Replace(line, "[скрыто]") + Environment.NewLine);
+                }
+                catch (IOException) {}
+                catch (UnauthorizedAccessException) {}
+            }
+        }
+
+        private void OpenLog()
+        {
+            if (File.Exists(LogPath)) OpenTarget(LogPath);
+        }
+
+        private void OpenTarget(string target)
+        {
+            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show("Windows не удалось открыть выбранный объект.", "Call Bridge Server");
+            }
+        }
+
+        protected override void ExitThreadCore()
+        {
+            timer.Stop();
+            timer.Dispose();
+            icon.Visible = false;
+            icon.Dispose();
+            menu.Dispose();
+            StopGateway();
+            base.ExitThreadCore();
+        }
+    }
+}

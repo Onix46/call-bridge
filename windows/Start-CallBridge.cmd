@@ -1,6 +1,10 @@
 @echo off
 setlocal
 set "APP=%~dp0"
+if exist "%APP%CallBridgeTray.exe" (
+ start "" "%APP%CallBridgeTray.exe" %*
+ exit /b
+)
 set "DATA=%LOCALAPPDATA%\CallBridge"
 if not exist "%DATA%" mkdir "%DATA%"
 if not exist "%APP%runtime\node.exe" (
