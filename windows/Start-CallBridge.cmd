@@ -13,6 +13,8 @@ if not exist local-config.json (
  "%APP%runtime\node.exe" "%APP%local-server\init.mjs"
  if errorlevel 1 goto failed
 )
+set "CALL_BRIDGE_OPEN_ADMIN=1"
+if /i "%~1"=="--background" set "CALL_BRIDGE_OPEN_ADMIN="
 set "CALL_BRIDGE_BIND=127.0.0.1"
 set "CALL_BRIDGE_UNSAFE_TEST_ONLY="
 set "CALL_BRIDGE_TLS_CERT="

@@ -3,6 +3,7 @@ import {discoveryRecord} from './discovery.mjs';
 import {deviceActivation} from './device-activation.mjs';
 import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
+import {randomUUID} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import {clientDirectory} from './clients.mjs';
@@ -20,6 +21,20 @@ try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
 const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
 const seen=new Map();
+function broadcast(event,allowed){
+ const payload=JSON.stringify(event);
+ let count=0;
+ for(const client of sockets.clients){
+  if(client.readyState!==WebSocket.OPEN||!allowed.has(client.workstation)||!canDeliver(client.workstation))continue;
+  client.send(payload);
+  count++;
+ }
+ return count;
+}
+function testCall(){
+ const allowed=new Set(config.workstations.filter(w=>w.enabled!==false).map(w=>w.id));
+ return broadcast({type:'call',id:'test:'+randomUUID(),source:'Проверка Call Bridge',phone:'Тестовый звонок',name:'Тестовый звонок',time:Date.now(),clients:[]},allowed);
+}
 const pairing=pairingStore();
 const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
@@ -44,7 +59,7 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  seen.set(id,Date.now());
  const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:clients.lookup(p.phone)};
  const allowed=new Set(recipients(config,source.id));
- for(const c of sockets.clients)if(c.readyState===WebSocket.OPEN&&allowed.has(c.workstation)&&canDeliver(c.workstation))c.send(JSON.stringify(event));
+ broadcast(event,allowed);
  return reply(200,{ok:true});
  }catch{return reply(400,{error:'Invalid request'});}
 });
@@ -74,6 +89,7 @@ function installLicense(settings){const next=createLicenseClient(settings);saveA
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}},clients,pairing,{
  setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:clients.status().loaded});const tls=tlsStatus(s.addresses);return {...s,addresses:tls.addresses,tls,excel:clients.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,discovery:discoveryRecord(secure,tls.addresses)};},
  trustCertificate,
+ testCall,
  status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},

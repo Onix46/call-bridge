@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {spawn} from 'node:child_process';
+import {join} from 'node:path';
 import QRCode from 'qrcode';
 import {phoneInvite,workstationInvite} from './invite.mjs';
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -48,6 +50,10 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license){
  }
  let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return send(413,{});}
  const action=JSON.parse(body||'{}');
+ if(req.url==='/test-call'){
+ const count=license.testCall();
+ return count?send(200,{count}):send(409,{error:'Нет рабочих мест в сети. Сначала подключите виджет.'});
+ }
  if(req.url==='/setup-status')return send(200,license.setup());
  if(req.url==='/license-status')return send(200,license.status());
  if(['/device-start','/device-poll','/device-cancel'].includes(req.url)){
@@ -82,6 +88,14 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license){
  return send(404,{});
  }catch(e){return send(400,{error:String(e.message).slice(0,200)});}
  });
- app.listen(8766,'127.0.0.1',()=>console.log('Локальное управление: '+origin+'/#'+secret));
+ app.listen(8766,'127.0.0.1',()=>{
+  const url=origin+'/#'+secret;
+  console.log('Локальное управление: '+url);
+  if(process.platform==='win32'&&process.env.CALL_BRIDGE_OPEN_ADMIN==='1'&&process.env.SystemRoot){
+   const browser=spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{stdio:'ignore',windowsHide:true});
+   browser.on('error',()=>console.warn('Откройте ссылку локального управления из этого окна.'));
+   browser.unref();
+  }
+ });
  return app;
 }

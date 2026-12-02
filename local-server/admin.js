@@ -180,6 +180,10 @@ async function refreshSetup() {
 }
 $('networkAddress').onchange = updateHealthLink;
 bind('refreshSetup', refreshSetup);
+bind('testCall', async () => {
+ const result = await api('/test-call');
+ $('testCallStatus').textContent = 'Отправлено на рабочих мест: ' + result.count + '. Проверьте карточку в виджете.';
+}, error => { $('testCallStatus').textContent = error; });
 bind('copyHealth', async () => {
  await navigator.clipboard.writeText($('healthLink').href);
  msg('Ссылка для проверки HTTPS скопирована.');
@@ -276,7 +280,13 @@ async function pollDevice(generation) {
   await refreshLicense().catch(error => msg(error.message));
  }
 }
-bind('deviceStart', async () => {
+$('deviceStart').onclick = () => {
+ if (deviceBusy) return;
+ const tab = window.open('about:blank', '_blank');
+ if (tab) tab.opener = null;
+ run(() => startDeviceLogin(tab));
+};
+async function startDeviceLogin(tab) {
  if (deviceBusy) return;
  deviceBusy = true;
  $('deviceStart').disabled = true;
@@ -288,14 +298,16 @@ bind('deviceStart', async () => {
   $('deviceLink').href = url.href;
   $('deviceCheck').textContent = result.check;
   $('devicePanel').hidden = false;
-  $('deviceMessage').textContent = 'Откройте страницу входа и подтвердите подключение.';
+  if (tab && !tab.closed) tab.location.replace(url.href);
+  $('deviceMessage').textContent = 'Подтвердите подключение в открывшейся вкладке.';
   deviceTimer = setTimeout(() => pollDevice(generation), 5000);
  } catch (error) {
+  if (tab && !tab.closed) tab.close();
   finishDevice();
   msg(error.message);
   await refreshLicense();
  }
-});
+}
 bind('deviceCancel', async () => {
  await api('/device-cancel');
  finishDevice();
