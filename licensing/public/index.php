@@ -5,13 +5,14 @@ require __DIR__.'/../src/ActivationService.php';
 
 require_once __DIR__.'/../src/DeviceActivation.php';
 require_once __DIR__.'/../src/AuthSecurity.php';
+require_once __DIR__.'/../src/Onboarding.php';
 header('Cache-Control: no-store');
 function reply(int $status,array $body): never {http_response_code($status);echo json_encode($body);exit;}
 if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['error'=>'HTTPS required']);
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
-if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate','/v1/device/start','/v1/device/poll'],true))reply(404,[]);
+if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate','/v1/device/start','/v1/device/poll','/v1/onboarding'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);
 try {
@@ -26,6 +27,15 @@ try {
   if(!is_array($body)||array_keys($body)!==['id','verifier']||!is_string($body['id'])||!is_string($body['verifier']))reply(400,[]);
   $result=$service->poll($body['id'],$body['verifier']);reply($result===null?202:200,$result??['pending'=>true]);
  }
+ if($path==='/v1/onboarding'){
+  $auth=$_SERVER['HTTP_AUTHORIZATION']??'';
+  if(!preg_match('/^Bearer ([a-f0-9]{64})$/D',$auth,$m))reply(401,[]);
+  if(!is_array($body))reply(400,[]);
+  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  if(!(new AuthSecurity($db))->allow('onboarding-ip',$_SERVER['REMOTE_ADDR']??'unknown',600,600))reply(429,[]);
+  (new Onboarding($db))->report($m[1],$body,time());
+  reply(200,['ok'=>true]);
+ }
  if($path==='/v1/activate'){
   if(!is_array($body)||array_keys($body)!==['code']||!is_string($body['code']))reply(400,['error'=>'Invalid request']);
   $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
@@ -39,6 +49,6 @@ try {
  $key=base64_decode(getenv('CB_SIGNING_KEY')?:'',true);
  if($key===false)throw new RuntimeException('Invalid configuration');
  reply(200,(new LeaseService($db,$key))->issue($m[1],$body['seat']));
-}catch(JsonException $e){reply(400,['error'=>'Invalid request']);}
+}catch(JsonException|InvalidArgumentException $e){reply(400,['error'=>'Invalid request']);}
 catch(DomainException $e){reply(403,['error'=>$e->getMessage()]);}
 catch(Throwable $e){reply(503,['error'=>'Service unavailable']);}

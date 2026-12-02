@@ -31,3 +31,31 @@
  const reset=()=>{layout.classList.toggle('enhanced',media.matches);active='';schedule();};
  addEventListener('scroll',schedule,{passive:true});addEventListener('resize',schedule,{passive:true});media.addEventListener('change',reset);reset();
 })();
+
+(() => {
+ let wizard = document.querySelector('#onboarding');
+ if (!wizard) return;
+ async function refresh() {
+  if (document.hidden) return;
+  try {
+   const response = await fetch('/account/onboarding', {cache: 'no-store', redirect: 'error'});
+   if (!response.ok) return;
+   const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+   const next = page.querySelector('#onboarding');
+   if (!next || next.innerHTML === wizard.innerHTML) return;
+   const focused = wizard.contains(document.activeElement) ? document.activeElement : null;
+   const destination = focused?.closest('a')?.getAttribute('href');
+   const nextFocus = destination
+    ? [...next.querySelectorAll('a')].find(link => link.getAttribute('href') === destination)
+    : next.querySelector('summary');
+   next.querySelector('details').open = wizard.querySelector('details').open;
+   wizard.replaceWith(next);
+   wizard = next;
+   if (focused) (nextFocus || next.querySelector('summary')).focus({preventScroll: true});
+  } catch {
+   // Leave the last successful status visible until the next refresh.
+  }
+ }
+ setInterval(refresh, 15000);
+ document.addEventListener('visibilitychange', refresh);
+})();

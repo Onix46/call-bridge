@@ -19,6 +19,7 @@ async function connect(){
  const {calls=[]}=await chrome.storage.session.get('calls');const next=appendCall(calls,m);
  if(next===calls||socket!==ws||generation!==epoch)return;
  await chrome.storage.session.set({calls:next});if(generation!==epoch)return;
+ if(/^test:[a-f0-9-]{36}$/.test(m.id)&&socket===ws&&ws.readyState===1)ws.send('received:'+m.id);
  await chrome.action.setBadgeText({text:'!'});
  if(generation!==epoch)return;
  await chrome.notifications.create(m.id,{type:'basic',iconUrl:'icon.png',title:(m.source||'Телефон')+': '+(m.clients[0]?.name||m.name||'Неизвестный абонент'),message:[m.phone||'Номер скрыт',...m.clients.map(c=>[c.company,c.manager,c.note].filter(Boolean).join(' · '))].join('\n').slice(0,500)});

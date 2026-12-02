@@ -32,8 +32,17 @@ if($error!=='')$html.='<p class="notice">'.h($error).'</p>';elseif(isset($_GET['
 $html.='<div class="grid"><article>Аккаунтов<h2>'.(int)$s['total'].'</h2></article><article>Активных подписок<h2>'.(int)$s['active'].'</h2></article><article>Лицензировано мест<h2>'.(int)$s['licensed'].'</h2></article></div>';
 $html.='<section><h2>Тариф</h2><p>Пробный доступ сейчас '.(getenv('CB_TRIAL_ENABLED')==='1'?'включён':'отключён').'. Оплата пока не подключена.</p><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="tariff"><label>Цена одного рабочего места в месяц, ₽<input type="number" min="0.01" max="1000000" step="0.01" name="price" required value="'.h(isset($t['monthly_price_kopecks'])?number_format((int)$t['monthly_price_kopecks']/100,2,'.',''):'').'"></label><label>Пробный период, дней (0 — выключен)<input type="number" min="0" max="90" name="days" value="'.(int)($t['trial_days']??0).'" required></label><label>Пробных мест<input type="number" min="0" max="100" name="seats" value="'.(int)($t['trial_seats']??0).'" required></label><button>Сохранить тариф</button></form></section>';
 $html.='<section><h2>Подписки</h2><p>Ручное предоставление доступа без оплаты. Дата окончания — 00:00 UTC указанного дня (03:00 по Москве). Пустая дата отключает доступ. Ранее выданные разрешения действуют до истечения срока.</p>';
+$onboarding=new Onboarding(db());
 foreach($d['accounts'] as $a){
- $html.='<article><strong>'.h($a['email']).'</strong><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="subscription"><input type="hidden" name="account" value="'.h($a['id']).'"><label>Количество рабочих мест<input type="number" min="0" max="100000" name="limit" required value="'.(int)$a['seat_limit'].'"></label><label>Дата окончания доступа (UTC)<input type="date" name="until" value="'.((int)$a['valid_until']>0?h(gmdate('Y-m-d',(int)$a['valid_until'])):'').'"></label><button>Изменить доступ</button></form></article>';
+ $status=$onboarding->forAccount($a['id'],time());
+ $diagnostic='<details><summary>Первый запуск · '.$status['completed'].' из 8</summary><ul>';
+ foreach(onboardingSteps() as $key=>[$label]){
+  $time=$status['steps'][$key];
+  $state=in_array($key,$status['offline'],true)?'Давно не на связи':($time?'Подтверждено':'Ожидается');
+  $diagnostic.='<li>'.h($label).' · '.h($state).onboardingTime($time).'</li>';
+ }
+ $diagnostic.='</ul></details>';
+ $html.='<article><strong>'.h($a['email']).'</strong><form method="post" action="/owner">'.csrf().'<input type="hidden" name="op" value="subscription"><input type="hidden" name="account" value="'.h($a['id']).'"><label>Количество рабочих мест<input type="number" min="0" max="100000" name="limit" required value="'.(int)$a['seat_limit'].'"></label><label>Дата окончания доступа (UTC)<input type="date" name="until" value="'.((int)$a['valid_until']>0?h(gmdate('Y-m-d',(int)$a['valid_until'])):'').'"></label><button>Изменить доступ</button></form>'.$diagnostic.'</article>';
 }
 if($offset>0)$html.='<a href="/owner?offset='.max(0,$offset-50).'">Предыдущие</a> ';
 if(count($d['accounts'])===50)$html.='<a href="/owner?offset='.($offset+50).'">Следующие</a>';

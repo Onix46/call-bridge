@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
   roleStatus.setText(r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)?"Определение звонков: разрешено":"Определение звонков: требуется разрешение");
   contactsStatus.setText(checkSelfPermission(android.Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED?"Контакты: доступ разрешён":"Контакты: доступ не предоставлен (необязательно)");
  }
- @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null)refresh();}
+ @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null){refresh();if(paired())PhonePresence.start(this);}}
  @Override protected void onDestroy(){generation++;if(discovery!=null)discovery.cancel();super.onDestroy();}
  private static String validAddress(String raw)throws Exception{
   URI u=new URI(raw.trim());
@@ -96,7 +96,10 @@ public class MainActivity extends Activity {
   }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
    final String received=key;
    // Persist successful pairing even if Android recreates the activity during the request.
-   if(received!=null)prefs.edit().putString("url",address).putString("token",received).apply();
+   if(received!=null){
+    prefs.edit().putString("url",address).putString("token",received).apply();
+    PhonePresence.start(this);
+   }
    runOnUiThread(()->{if(!alive()||g!=generation)return;setBusy(false);if(received!=null){code.setText("");url.setText("");advanced.setVisibility(View.GONE);refresh();message("Телефон привязан. Разрешите определение звонков.");}else message("Подключение не выполнено. Проверьте сертификат и срок действия приглашения.");});
   }).start();
  }
@@ -115,7 +118,7 @@ public class MainActivity extends Activity {
   find=button(advanced,"Найти сервер",false,this::findServer);connect=button(advanced,"Подключиться",true,()->pair(url.getText().toString(),code.getText().toString().trim()));
   working=section();text(working,"Ваш телефон",20,true);check=button(working,"Проверить соединение",false,()->verifyServer(prefs.getString("url",""),false));
   button(working,"Отправить тестовый звонок",true,()->{if(!busy&&paired()){Delivery.enqueue(this,"+79000000000");message("Тестовое событие поставлено в очередь. Проверьте виджет.");}});
-  disconnect=button(working,"Отключить телефон",false,()->{if(busy)return;new AlertDialog.Builder(this).setTitle("Отключить телефон?").setMessage("Для повторного подключения понадобится новое приглашение.").setPositiveButton("Отключить",(d,i)->{generation++;prefs.edit().remove("url").remove("token").apply();refresh();message("Телефон отключён на этом устройстве.");}).setNegativeButton("Отмена",null).show();});
+  disconnect=button(working,"Отключить телефон",false,()->{if(busy)return;new AlertDialog.Builder(this).setTitle("Отключить телефон?").setMessage("Для повторного подключения понадобится новое приглашение.").setPositiveButton("Отключить",(d,i)->{generation++;prefs.edit().remove("url").remove("token").apply();PhonePresence.stop(this);refresh();message("Телефон отключён на этом устройстве.");}).setNegativeButton("Отмена",null).show();});
   LinearLayout permissions=section();text(permissions,"2. Разрешения Android",20,true);roleStatus=text(permissions,"",14,false);
   button(permissions,"Разрешить определение звонков",true,()->{RoleManager r=getSystemService(RoleManager.class);if(r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)&&!r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING))startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),1);else refresh();});
   contactsStatus=text(permissions,"",14,false);button(permissions,"Разрешить доступ к контактам",false,()->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},2));

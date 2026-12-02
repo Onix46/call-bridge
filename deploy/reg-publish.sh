@@ -33,7 +33,7 @@ mkdir "$stage/app"
 cp -R licensing/src licensing/public "$stage/app/"
 cp deploy/reg-host-config.php "$stage/app/config.php"
 while IFS= read -r -d '' f; do "$php" -l "$f"; done < <(find "$stage/app" -type f -name '*.php' -print0)
-"$php" -r 'require $argv[1]; cbHostConfig(); $db=new PDO(getenv("CB_DB_DSN"),getenv("CB_DB_USER"),getenv("CB_DB_PASSWORD")); if($db->query("SELECT DATABASE()")->fetchColumn()!=="u3592131_callbridge"||count($db->query("SHOW TABLES")->fetchAll())!==16)exit(1); $k=base64_decode(getenv("CB_SIGNING_KEY"),true); if(!is_string($k)||strlen($k)!==SODIUM_CRYPTO_SIGN_SECRETKEYBYTES)exit(1); echo "Preflight OK\n";' "$stage/app/config.php"
+"$php" -r 'require $argv[1]; cbHostConfig(); $db=new PDO(getenv("CB_DB_DSN"),getenv("CB_DB_USER"),getenv("CB_DB_PASSWORD")); if($db->query("SELECT DATABASE()")->fetchColumn()!=="u3592131_callbridge"||count($db->query("SHOW TABLES")->fetchAll())!==17)exit(1); $db->query("SELECT gateway,workstation,widget,phone,route,test FROM installation_onboarding LIMIT 0"); $k=base64_decode(getenv("CB_SIGNING_KEY"),true); if(!is_string($k)||strlen($k)!==SODIUM_CRYPTO_SIGN_SECRETKEYBYTES)exit(1); echo "Preflight OK\n";' "$stage/app/config.php"
 # PHP source and config stay outside document root. Public index only delegates.
 # Refuse unexpected public files, including symlinks. No deletion of unknown files.
 while IFS= read -r -d '' item; do
