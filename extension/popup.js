@@ -1,6 +1,24 @@
-import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads} from './widget.mjs';
+import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads,clientDisplayFields} from './widget.mjs';
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
+const callWindow=location.hash==='#call-window';
+if(callWindow){
+ document.body.classList.add('call-window');
+ document.title='Call Bridge · Входящие звонки';
+ el('hideCallWindow').hidden=false;
+ el('hideCallWindow').onclick=async()=>{
+  try{
+   const current=await chrome.windows.getCurrent();
+   await chrome.windows.remove(current.id);
+  }catch{window.close();}
+ };
+}
+el('openCallWindow').onclick=async()=>{
+ try{
+  const result=await chrome.runtime.sendMessage({type:'open-call-window'});
+  if(!result?.ok)throw Error();
+ }catch{msg('Не удалось открыть окно звонков.');}
+};
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 async function screen(){
  const {address,token}=await chrome.storage.local.get(['address','token']);
@@ -43,11 +61,64 @@ async function pair(invitation){
 el('useInvite').onclick=()=>pair(true);
 el('save').onclick=()=>pair(false);
 el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
-el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token']);await chrome.storage.session.clear();editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
+el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token']);await chrome.storage.session.remove(['connected','connectionProblem','calls']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
 el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
-async function render(){const {connected,calls=[]}=await chrome.storage.session.get(['connected','calls']);el('calls').replaceChildren();el('empty').hidden=calls.length>0;for(const c of calls){const a=node('article'),head=node('div',undefined,'callhead');head.append(node('span',c.source||'Телефон'),node('time',new Date(c.time).toLocaleTimeString()));a.append(head,node('div',c.phone||'Номер скрыт','number'));if(c.name)a.append(node('div',c.name,'muted'));const clients=Array.isArray(c.clients)?c.clients:[];for(const client of clients){const d=node('div',undefined,'client');if(client.name)d.append(node('div',client.name,'name'));for(const [label,value] of [['Организация',client.company],['Менеджер',client.manager],['Комментарий',client.note]])if(value)d.append(node('div',label+': '+value,'field'));a.append(d);}if(!clients.length)a.append(node('div','В локальной базе не найден','muted'));if(c.phone){const b=node('button','Копировать номер','copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(c.phone);b.textContent='Скопировано';}catch{b.textContent='Не удалось скопировать';}};a.append(b);}el('calls').append(a);}}
+function callField(label,value,cls='field',buttonLabel='Копировать'){
+ const row=node('div',undefined,'call-field');
+ const text=node('div',undefined,cls);
+ const copyTarget=node('span',value);
+ if(label)text.append(document.createTextNode(label+': '));
+ text.append(copyTarget);
+ const button=node('button',buttonLabel);
+ button.type='button';
+ button.setAttribute('aria-label',label?'Копировать '+label:buttonLabel);
+ button.onclick=async()=>{
+  const status=el('copyStatus');
+  status.hidden=false;
+  try{
+   await navigator.clipboard.writeText(value);
+   status.textContent=label?'Скопировано: '+label:'Номер скопирован';
+  }catch{
+   const range=document.createRange();
+   range.selectNodeContents(copyTarget);
+   const selection=window.getSelection();
+   selection.removeAllRanges();
+   selection.addRange(range);
+   status.textContent='Текст выделен. Нажмите Ctrl+C.';
+  }
+ };
+ row.append(text,button);
+ return row;
+}
 
-chrome.storage.onChanged.addListener((c,a)=>{if(a==='session'||a==='local')screen().catch(()=>{});});chrome.action.setBadgeText({text:''});screen().catch(()=>msg('Не удалось прочитать настройки.'));
+async function render(){
+ const {calls=[]}=await chrome.storage.session.get('calls');
+ el('empty').hidden=calls.length>0;
+ el('calls').replaceChildren(...calls.map(call=>{
+  const card=node('article');
+  const head=node('div',undefined,'callhead');
+  head.append(node('span',call.source||'Телефон'),node('time',new Date(call.time).toLocaleTimeString()));
+  card.append(head);
+  card.append(call.phone?callField('',call.phone,'number','Копировать номер'):node('div','Номер скрыт','number'));
+  if(call.name)card.append(callField('Контакт',call.name));
+  const clients=Array.isArray(call.clients)?call.clients:[];
+  for(const client of clients){
+   const details=node('div',undefined,'client');
+   for(const [label,value] of clientDisplayFields(client))details.append(callField(label,value));
+   card.append(details);
+  }
+  if(!clients.length)card.append(node('div','В локальной базе не найден','muted'));
+  return card;
+ }));
+}
+
+chrome.storage.onChanged.addListener((changes,area)=>{
+ if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
+  screen().catch(()=>{});
+ }
+});
+chrome.action.setBadgeText({text:''});
+screen().catch(()=>msg('Не удалось прочитать настройки.'));
 
 const installedVersion=chrome.runtime.getManifest().version;
 el('widgetVersion').textContent='Версия '+installedVersion;

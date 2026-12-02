@@ -49,3 +49,30 @@ export async function checkWidgetUpdate(browser,installed,{request=fetch}={}){
  const {version}=await response.json();
  return isNewer(version,installed)?{state:'pilot-update',version}:{state:'pilot-latest'};
 }
+
+export async function showCallWindow(browser,{focusExisting=false}={}){
+ const {callWindowId}=await browser.storage.session.get('callWindowId');
+ if(Number.isInteger(callWindowId)){
+  const existing=await browser.windows.get(callWindowId).catch(()=>null);
+  if(existing){
+   if(focusExisting||existing.state==='minimized'){
+    if(existing.state==='minimized')await browser.windows.update(callWindowId,{state:'normal'});
+    await browser.windows.update(callWindowId,{focused:true});
+   }
+   return;
+  }
+ }
+ const created=await browser.windows.create({
+  url:browser.runtime.getURL('popup.html#call-window'),
+  type:'popup',width:460,height:580,focused:true
+ });
+ if(!Number.isInteger(created?.id))throw Error('Call window not created');
+ await browser.storage.session.set({callWindowId:created.id});
+}
+
+export function clientDisplayFields(client){
+ return [
+  ['Имя',client.name],['ID в CRM',client.crmId],['Организация',client.company],
+  ['Менеджер',client.manager],['Комментарий',client.note]
+ ].filter(([,value])=>typeof value==='string'&&value.trim());
+}
