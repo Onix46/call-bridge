@@ -9,6 +9,11 @@ require_once __DIR__.'/../src/Onboarding.php';
 header('Cache-Control: no-store');
 function reply(int $status,array $body): never {http_response_code($status);echo json_encode($body);exit;}
 if(($_SERVER['HTTPS']??'')!=='on' && ($_SERVER['HTTPS']??'')!=='1')reply(403,['error'=>'HTTPS required']);
+function bearerToken(): string {
+ $auth=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
+ if(!preg_match('/^Bearer ([a-f0-9]{64})$/D',$auth,$m))reply(401,[]);
+ return $m[1];
+}
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
@@ -40,12 +45,11 @@ try {
   $result=$service->poll($body['id'],$body['verifier']);reply($result===null?202:200,$result??['pending'=>true]);
  }
  if($path==='/v1/onboarding'){
-  $auth=$_SERVER['HTTP_AUTHORIZATION']??'';
-  if(!preg_match('/^Bearer ([a-f0-9]{64})$/D',$auth,$m))reply(401,[]);
+  $token=bearerToken();
   if(!is_array($body))reply(400,[]);
   $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
   if(!(new AuthSecurity($db))->allow('onboarding-ip',$_SERVER['REMOTE_ADDR']??'unknown',600,600))reply(429,[]);
-  (new Onboarding($db))->report($m[1],$body,time());
+  (new Onboarding($db))->report($token,$body,time());
   reply(200,['ok'=>true]);
  }
  if($path==='/v1/activate'){
@@ -55,12 +59,11 @@ try {
   reply(200,(new ActivationService($db))->redeem($body['code']));
  }
  if(!is_array($body)||array_keys($body)!==['seat']||!is_string($body['seat']))reply(400,['error'=>'Invalid request']);
- $auth=$_SERVER['HTTP_AUTHORIZATION']??'';
- if(!preg_match('/^Bearer ([a-f0-9]{64})$/D',$auth,$m))reply(401,[]);
+ $token=bearerToken();
  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
  $key=base64_decode(getenv('CB_SIGNING_KEY')?:'',true);
  if($key===false)throw new RuntimeException('Invalid configuration');
- reply(200,(new LeaseService($db,$key))->issue($m[1],$body['seat']));
+ reply(200,(new LeaseService($db,$key))->issue($token,$body['seat']));
 }catch(JsonException|InvalidArgumentException $e){reply(400,['error'=>'Invalid request']);}
 catch(DomainException $e){reply(403,['error'=>$e->getMessage()]);}
 catch(Throwable $e){reply(503,['error'=>'Service unavailable']);}
