@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {showCallWindow,clientDisplayFields} from './widget.mjs';
+import {showCallWindow,displayedCallFields,callFieldOptions} from './widget.mjs';
 
-function browserFixture(){
+function browserFixture(callDisplay){
  const session={};
  const windows=new Map();
  const created=[],updates=[];
  const browser={
   runtime:{getURL:path=>'chrome-extension://callbridge/'+path},
-  storage:{session:{get:async()=>session,set:async change=>Object.assign(session,change)}},
+  storage:{local:{get:async()=>({callDisplay})},session:{get:async()=>session,set:async change=>Object.assign(session,change)}},
   windows:{
    async get(id){if(!windows.has(id))throw Error('Window closed');return windows.get(id);},
    async create(options){created.push(options);const id=created.length;windows.set(id,{state:'normal'});return {id};},
@@ -21,7 +21,9 @@ function browserFixture(){
 test('reuses the call window and creates a fresh one only after it is closed',async()=>{
  const {browser,session,windows,created,updates}=browserFixture();
  await showCallWindow(browser);
- assert.equal(created[0].url,'chrome-extension://callbridge/popup.html#call-window');
+ assert.equal(created[0].url,'chrome-extension://callbridge/popup.html#call-window-mini');
+ assert.equal(created[0].width,360);
+ assert.equal(created[0].height,245);
  assert.equal(created[0].type,'popup');
  assert.equal(created[0].focused,true);
  await showCallWindow(browser);
@@ -43,9 +45,28 @@ test('a later call can restore a minimized call window',async()=>{
  assert.deepEqual(updates,[{id:1,state:'normal'},{id:1,focused:true}]);
 });
 
-test('each populated client field can be copied without modifying its value',()=>{
- assert.deepEqual(clientDisplayFields({
-  name:'Клиент',crmId:'00129',company:'',manager:'  ',note:'Строка 1\nСтрока 2'
- }),[['Имя','Клиент'],['ID в CRM','00129'],['Комментарий','Строка 1\nСтрока 2']]);
- assert.deepEqual(clientDisplayFields({name:'Старая база'}),[['Имя','Старая база']]);
+test('the expanded window uses the saved mode',async()=>{
+ const {browser,created}=browserFixture({mode:'full'});
+ await showCallWindow(browser);
+ assert.equal(created[0].url,'chrome-extension://callbridge/popup.html#call-window');
+ assert.equal(created[0].width,460);
+ assert.equal(created[0].height,580);
+});
+
+test('compact and expanded modes independently choose local Excel fields and keep copy values verbatim',()=>{
+ const catalog=[{id:'excel:order',label:'Номер заказа'},{id:'excel:note',label:'Примечание'}];
+ const order={...catalog[0],value:'000129'};
+ const note={...catalog[1],value:'Строка 1\nСтрока 2'};
+ const call={phone:'+79000000000',name:'Контакт',clients:[{fields:[order,note]}]};
+ assert.deepEqual(callFieldOptions(catalog).map(field=>field.label),
+  ['Номер телефона','Имя в контактах телефона','Номер заказа','Примечание']);
+ const preferences={mini:{phone:false,contact:false,[order.id]:true},full:{[order.id]:false}};
+ assert.deepEqual(displayedCallFields(call,preferences,'mini'),{basic:[],clients:[[order]]});
+ assert.deepEqual(displayedCallFields(call,preferences,'full').clients,[[note]]);
+ assert.deepEqual(displayedCallFields(call,undefined,'mini').clients,[]);
+});
+
+test('expanded calls from an older gateway keep labeled legacy fields',()=>{
+ const {clients}=displayedCallFields({clients:[{name:'Клиент',crmId:'00129',company:'',manager:'  '}]},null,'full');
+ assert.deepEqual(clients[0].map(({label,value})=>[label,value]),[['Имя','Клиент'],['ID в CRM','00129']]);
 });

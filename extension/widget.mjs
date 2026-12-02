@@ -62,17 +62,45 @@ export async function showCallWindow(browser,{focusExisting=false}={}){
    return;
   }
  }
+ const {callDisplay}=await browser.storage.local.get('callDisplay');
+ const mode=callDisplay?.mode==='full'?'full':'mini';
  const created=await browser.windows.create({
-  url:browser.runtime.getURL('popup.html#call-window'),
-  type:'popup',width:460,height:580,focused:true
+  url:browser.runtime.getURL(mode==='mini'?'popup.html#call-window-mini':'popup.html#call-window'),
+  type:'popup',...callWindowSize(mode),focused:true
  });
  if(!Number.isInteger(created?.id))throw Error('Call window not created');
  await browser.storage.session.set({callWindowId:created.id});
 }
 
-export function clientDisplayFields(client){
- return [
-  ['Имя',client.name],['ID в CRM',client.crmId],['Организация',client.company],
-  ['Менеджер',client.manager],['Комментарий',client.note]
- ].filter(([,value])=>typeof value==='string'&&value.trim());
+export function callWindowSize(mode){
+ return mode==='mini'?{width:360,height:245}:{width:460,height:580};
+}
+
+const numberField={id:'phone',label:'Номер телефона'};
+const contactField={id:'contact',label:'Имя в контактах телефона'};
+const legacyFields=[
+ ['name','name','Имя'],['crmId','id в crm','ID в CRM'],['company','company','Организация'],
+ ['manager','manager','Менеджер'],['note','note','Комментарий']
+].map(([key,header,label])=>({key,id:'excel:'+JSON.stringify([header,1]),label}));
+
+export function callFieldOptions(fields){
+ return [numberField,contactField,...(Array.isArray(fields)?fields:legacyFields)].filter(field=>
+  typeof field?.id==='string'&&typeof field.label==='string');
+}
+
+export function fieldVisible(display,mode,id){
+ const settings=display?.[mode];
+ if(settings&&Object.hasOwn(settings,id))return settings[id]===true;
+ return mode==='full'||id===numberField.id||id===contactField.id;
+}
+
+export function displayedCallFields(call,display,mode){
+ const visible=field=>typeof field?.value==='string'&&field.value.trim()&&
+  typeof field.id==='string'&&typeof field.label==='string'&&fieldVisible(display,mode,field.id);
+ const basic=[{...numberField,value:call.phone},{...contactField,value:call.name}].filter(visible);
+ const clients=(call.clients??[]).map(client=>{
+  const fields=Array.isArray(client.fields)?client.fields:legacyFields.map(({id,label,key})=>({id,label,value:client[key]}));
+  return fields.filter(visible);
+ }).filter(fields=>fields.length);
+ return {basic,clients};
 }

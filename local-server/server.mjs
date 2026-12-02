@@ -120,7 +120,7 @@ server.on('upgrade',(req,socket,head)=>{
   return;
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
- c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready'}));
+ c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clients.fields()}));
  onboarding?.mark('widget');setupRoute();
  });
  });
@@ -155,6 +155,11 @@ startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of soc
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
  deviceCancel:()=>{deviceFlow=null;return {cancelled:true};},
  activate:async code=>{if(licensing)throw Error('Установка уже активирована');return installLicense(await activate(loadAuthority(),code));}
+},()=>{
+ const message=JSON.stringify({type:'client-fields',fields:clients.fields()});
+ for(const client of sockets.clients){
+  if(client.workstation&&client.readyState===WebSocket.OPEN&&canDeliver(client.workstation))client.send(message);
+ }
 });
 
 setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();

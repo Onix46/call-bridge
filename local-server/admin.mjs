@@ -8,7 +8,7 @@ import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
 import {sameToken} from './routing.mjs';
 import {maxExcelBytes} from './clients.mjs';
-export function startAdmin(getConfig,applyConfig,clients,pairing,license){
+export function startAdmin(getConfig,applyConfig,clients,pairing,license,publishClientFields){
  let activating=false, excelBusy=false;
  const secret=randomBytes(32).toString('hex');
  const origin='http://127.0.0.1:8766';
@@ -45,6 +45,7 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license){
     }
     await clients.importFile(Buffer.concat(chunks,received));
    }
+   publishClientFields();
    return send(200,clients.status());
   }finally{excelBusy=false;}
  }
