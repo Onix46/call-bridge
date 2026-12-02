@@ -7,7 +7,7 @@ if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');http_response_code(4
 $pdo=db();
 if(!(new AuthSecurity($pdo))->state($id)['verified_at']){
  http_response_code(403);
- page('Подтвердите email','<h1>Подтвердите email</h1><p>Для начала откройте ссылку из письма Call Bridge.</p><p><a href="/resend-verification">Отправить письмо повторно</a></p>');
+ page('Подтвердите email','<h1>Подтвердите email</h1><p>Откройте ссылку из письма Call Bridge и введите код из этого письма.</p><p><a href="/resend-verification">Отправить письмо повторно</a></p>');
 }
 (new TrialService($pdo))->claim($id);
 $q=$pdo->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=?');

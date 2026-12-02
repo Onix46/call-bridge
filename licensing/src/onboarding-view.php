@@ -35,7 +35,7 @@ function onboardingView(array $status, bool $verified, bool $active): string {
  if ($next !== false) {
   $html .= '<h2>'.$title.'</h2>';
   if (!$verified) {
-   $html .= '<p>Подтвердите email по ссылке из письма, чтобы начать настройку.</p><p><a href="/resend-verification">Отправить письмо повторно</a></p>';
+   $html .= '<p>Откройте ссылку из письма Call Bridge и введите код из этого письма.</p><p><a href="/resend-verification">Отправить письмо повторно</a></p>';
   } elseif (!$active) {
    $html .= '<p>Для начала настройки нужна действующая подписка.</p><p><a href="/account/billing">Проверить подписку</a></p>';
   } else {
