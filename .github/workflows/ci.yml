@@ -67,6 +67,7 @@ jobs:
       - run: php licensing/tests/totp.php
 
       - run: php licensing/tests/billing.php
+      - run: php licensing/tests/client-pilot-config.php
 
   mysql-integration:
     runs-on: ubuntu-latest
