@@ -18,11 +18,12 @@ function checkClientOnboardingHttp(): void {
  $mail = $directory.'/mail';
  file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/index.php', true).';');
  $server = null;
+ $pipes = [];
  try {
   $server = proc_open([PHP_BINARY, '-d', 'session.save_path='.$directory, '-d',
    'sendmail_path=/bin/cat > '.escapeshellarg($mail), '-S', $listen, $router],
    [0=>['file','/dev/null','r'],1=>['file',$directory.'/server.log','a'],2=>['file',$directory.'/server.log','a']],
-   $public, array_replace(getenv(), [
+   $pipes, $public, array_replace(getenv(), [
     'CB_OPEN_REGISTRATION'=>'1', 'CB_MAIL_ENABLED'=>'1', 'CB_MAIL_FROM'=>'pilot@example.invalid',
     'CB_PUBLIC_ORIGIN'=>'https://pilot.example.invalid', 'CB_DEVICE_ACTIVATION_ENABLED'=>'1',
     'CB_TRIAL_ENABLED'=>'1', 'CB_OWNER_ENABLED'=>'1', 'CB_PILOT_PACKAGES_DIR'=>$directory,
