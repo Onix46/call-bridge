@@ -3,6 +3,19 @@ declare(strict_types=1);
 final class PilotPackages {
  public const TYPES=['windows'=>['Call Bridge Server','Windows x64','CallBridge-Setup.exe'],'android'=>['Call Bridge Android','Android 10+','CallBridge-Android.apk'],'widget'=>['Call Bridge Widget','Chrome / Edge / Яндекс Браузер','CallBridge-Widget.zip']];
  public function __construct(private string $root){}
+ public function openVerified(array $package) {
+  $handle=@fopen($package['path'],'rb');
+  if(!$handle)return null;
+  $stat=fstat($handle);
+  $context=hash_init('sha256');
+  $count=hash_update_stream($context,$handle);
+  $hash=hash_final($context);
+  if(!$stat||$stat['size']!==$package['bytes']||$count!==$package['bytes']||!hash_equals($package['sha256'],$hash)||!rewind($handle)){
+   fclose($handle);
+   return null;
+  }
+  return $handle;
+ }
  public function get(string $kind):?array {
   if(!isset(self::TYPES[$kind])||$this->root===''||is_link($this->root)||!is_dir($this->root))return null;
   $manifest=$this->root.'/manifest.json';

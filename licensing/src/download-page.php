@@ -24,10 +24,8 @@ $kind=$_SERVER['REQUEST_METHOD']==='GET'?($_GET['package']??null):null;
 if($kind!==null){
  $r=is_string($kind)?$packages->get($kind):null;
  if(!$r){http_response_code(404);page('Недоступно','<h1>Пакет пока недоступен</h1>');}
- $f=fopen($r['path'],'rb');
- if(!$f){http_response_code(503);exit;}
- $stat=fstat($f);$ctx=hash_init('sha256');$count=hash_update_stream($ctx,$f);$hash=hash_final($ctx);
- if($stat['size']!==$r['bytes']||$count!==$r['bytes']||!hash_equals($r['sha256'],$hash)||!rewind($f)){fclose($f);http_response_code(503);exit('Package verification failed');}
+ $f=$packages->openVerified($r);
+ if(!$f){http_response_code(503);exit('Package verification failed');}
  session_write_close();
  header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="'.$r['filename'].'"');header('Content-Length: '.$r['bytes']);header('Cache-Control: private, no-store');fpassthru($f);fclose($f);exit;
 }

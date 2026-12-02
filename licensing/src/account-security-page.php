@@ -16,7 +16,9 @@ if($method==='POST'){
    $notice='Если аккаунт существует и отправка доступна, письмо будет отправлено.';
   }else{
    $code=is_string($_POST['code']??null)?$_POST['code']:'';$pass=is_string($_POST['password']??null)?$_POST['password']:null;
-   $notice=$security->consume($code,$purpose,$pass)?'Готово. Теперь можно войти в аккаунт.':'Код недействителен или истёк, либо пароль не соответствует требованиям.';
+   $accepted=$security->consume($code,$purpose,$pass);
+   if($accepted&&$purpose==='verify'&&is_string($_SESSION['account']??null))go('/account');
+   $notice=$accepted?'Готово. Теперь можно войти в аккаунт.':'Код недействителен или истёк, либо пароль не соответствует требованиям.';
   }
  }catch(DomainException $e){$notice=$e->getMessage();}catch(Throwable $e){$notice='Операция временно недоступна.';}
 }elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}

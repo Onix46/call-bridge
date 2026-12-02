@@ -46,6 +46,13 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  await until(()=>a.events.length===4&&b.events.length===3);
  assert.deepEqual(a.events[3].clients.map(client=>client.name),['Demo','Second match']);
  assert.equal(a.events[3].clients[0].manager,'New manager');
+ const testCall=await admin('/test-call','{}');
+ assert.equal(testCall.status,200);
+ assert.deepEqual(await testCall.json(),{count:3});
+ await until(()=>a.events.length===5&&b.events.length===4&&c.events.length===2);
+ assert.equal(a.events[4].source,'Проверка Call Bridge');
+ assert.deepEqual(a.events[4].clients,[]);
+ assert.equal((await admin('/test-call','{}',{Authorization:''})).status,403);
  const change=await fetch('http://127.0.0.1:8766/change',{method:'POST',headers:{Origin:'http://127.0.0.1:8766',Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({op:'rotate',kind:'workstations',id:w1.id})});assert.equal(change.status,200);await until(()=>a.s.readyState===WebSocket.CLOSED);
  assert.equal((await fetch('http://127.0.0.1:8766/config',{method:'POST'})).status,403);
 });
