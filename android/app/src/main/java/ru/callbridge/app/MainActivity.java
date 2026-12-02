@@ -21,7 +21,7 @@ public class MainActivity extends Activity {
   "В списке Android выберите Call Bridge и подтвердите выбор. Это нужно для показа входящих звонков в виджете.";
  private SharedPreferences prefs;
  private LinearLayout root,setup,advanced,working;
- private TextView status,roleStatus,roleGuide,contactsStatus;
+ private TextView status,roleStatus,roleGuide,contactsStatus,incomingStatus;
  private EditText url,code;
  private Button scan,connect,find,check,disconnect,callScreeningButton;
  private LocalDiscovery discovery;
@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
    available?"Определение звонков: выберите Call Bridge":"Эта версия Android не предлагает выбор определителя звонков.");
   roleGuide.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
   callScreeningButton.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
+  incomingStatus.setText(IncomingCallStatus.summary(this));
   contactsStatus.setText(checkSelfPermission(android.Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED?"Контакты: доступ разрешён":"Контакты: доступ не предоставлен (необязательно)");
  }
  @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null){refresh();if(paired())PhonePresence.start(this);}}
@@ -166,6 +167,8 @@ public class MainActivity extends Activity {
   find=button(advanced,"Найти сервер",false,this::findServer);connect=button(advanced,"Подключиться",true,()->pair(url.getText().toString(),code.getText().toString().trim()));
   working=section();text(working,"Ваш телефон",20,true);check=button(working,"Проверить соединение",false,()->verifyServer(prefs.getString("url",""),false));
   button(working,"Отправить тестовый звонок",true,()->{if(!busy&&paired()){Delivery.enqueue(this,"+79000000000");message("Тестовое событие поставлено в очередь. Проверьте виджет.");}});
+  text(working,"Последний обычный входящий звонок",14,true);
+  incomingStatus=text(working,"",14,false);
   disconnect=button(working,"Отключить телефон",false,()->{if(busy)return;new AlertDialog.Builder(this).setTitle("Отключить телефон?").setMessage("Для повторного подключения понадобится новое приглашение.").setPositiveButton("Отключить",(d,i)->{generation++;prefs.edit().remove("url").remove("token").apply();PhonePresence.stop(this);refresh();message("Телефон отключён на этом устройстве.");}).setNegativeButton("Отмена",null).show();});
   LinearLayout permissions=section();text(permissions,"2. Разрешения Android",20,true);roleStatus=text(permissions,"",14,false);
   roleGuide=text(permissions,CALL_SCREENING_GUIDE,14,false);
