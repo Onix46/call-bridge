@@ -1,8 +1,17 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/PilotArtifacts.php';
+
 final class PilotPackages {
  public const TYPES=['windows'=>['Call Bridge Server','Windows x64','CallBridge-Setup.exe'],'android'=>['Call Bridge Android','Android 10+','CallBridge-Android.apk'],'widget'=>['Call Bridge Widget','Chrome / Edge / Яндекс Браузер','CallBridge-Widget.zip']];
  public function __construct(private string $root){}
+ public function getApproved(string $kind):?array {
+  $release=PilotArtifacts::APPROVED[$kind]??null;
+  $package=$this->get($kind);
+  if(!$release||!$package||$release['commit']!==$package['commit']||$release['version']!==$package['version'])return null;
+  if($kind==='widget'&&($release['sha256']!==$package['sha256']||$release['bytes']!==$package['bytes']))return null;
+  return $package;
+ }
  public function openVerified(array $package) {
   $handle=@fopen($package['path'],'rb');
   if(!$handle)return null;

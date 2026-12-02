@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/PilotPackages.php';
-require_once __DIR__.'/PilotArtifacts.php';
 
 $id=requireAccount();
 if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');http_response_code(405);exit;}
@@ -20,14 +19,9 @@ if(!$subscription||(int)$subscription['seat_limit']<1||(int)$subscription['valid
 }
 
 $packages=new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
-$customerPackage=static function(string $kind) use ($packages):?array {
- $release=PilotArtifacts::APPROVED[$kind]??null;
- $package=$packages->get($kind);
- return $release&&$package&&$package['commit']===$release['commit']&&$package['version']===$release['version']?$package:null;
-};
 $kind=$_GET['package']??null;
 if($kind!==null){
- $package=is_string($kind)?$customerPackage($kind):null;
+ $package=is_string($kind)?$packages->getApproved($kind):null;
  if(!$package){http_response_code(404);page('Загрузка недоступна','<h1>Пакет пока недоступен</h1><p><a href="/account/start">Вернуться к началу работы</a></p>');}
  $file=$packages->openVerified($package);
  if(!$file){http_response_code(503);page('Загрузка недоступна','<h1>Пакет временно недоступен</h1><p><a href="/account/start">Вернуться к началу работы</a></p>');}
@@ -55,8 +49,8 @@ $steps=[
 ];
 $html='<h1>Начало работы с Call Bridge</h1><p>Подписка активна. Пилотная версия для проверки звонков в вашей локальной сети.</p><div class="grid">';
 foreach($steps as $key=>[$title,$instruction]){
- $package=$customerPackage($key);
- $html.='<article><h2>'.h($title).'</h2><p>'.$instruction.'</p>';
+ $package=$packages->getApproved($key);
+ $html.='<article id="'.h($key).'"><h2>'.h($title).'</h2><p>'.$instruction.'</p>';
  $html.=$package?'<p><a class="btn" href="/account/start?package='.$key.'">Скачать '.h($package['filename']).'</a></p><p>Версия '.h($package['version']).'</p>':'<p class="notice">Пакет ещё не размещён.</p>';
  $html.='</article>';
 }

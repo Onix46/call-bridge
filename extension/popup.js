@@ -1,4 +1,4 @@
-import {parseGateway,parseInvite,probeGateway,connectionScreen} from './widget.mjs';
+import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads} from './widget.mjs';
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -48,3 +48,35 @@ el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const
 async function render(){const {connected,calls=[]}=await chrome.storage.session.get(['connected','calls']);el('calls').replaceChildren();el('empty').hidden=calls.length>0;for(const c of calls){const a=node('article'),head=node('div',undefined,'callhead');head.append(node('span',c.source||'Телефон'),node('time',new Date(c.time).toLocaleTimeString()));a.append(head,node('div',c.phone||'Номер скрыт','number'));if(c.name)a.append(node('div',c.name,'muted'));const clients=Array.isArray(c.clients)?c.clients:[];for(const client of clients){const d=node('div',undefined,'client');if(client.name)d.append(node('div',client.name,'name'));for(const [label,value] of [['Организация',client.company],['Менеджер',client.manager],['Комментарий',client.note]])if(value)d.append(node('div',label+': '+value,'field'));a.append(d);}if(!clients.length)a.append(node('div','В локальной базе не найден','muted'));if(c.phone){const b=node('button','Копировать номер','copy');b.onclick=async()=>{try{await navigator.clipboard.writeText(c.phone);b.textContent='Скопировано';}catch{b.textContent='Не удалось скопировать';}};a.append(b);}el('calls').append(a);}}
 
 chrome.storage.onChanged.addListener((c,a)=>{if(a==='session'||a==='local')screen().catch(()=>{});});chrome.action.setBadgeText({text:''});screen().catch(()=>msg('Не удалось прочитать настройки.'));
+
+const installedVersion=chrome.runtime.getManifest().version;
+el('widgetVersion').textContent='Версия '+installedVersion;
+el('updateDownload').href=pilotWidgetDownloads;
+el('updateWidget').onclick=async()=>{
+ const button=el('updateWidget'),status=el('updateStatus'),download=el('updateDownload');
+ button.disabled=true;
+ status.hidden=false;
+ status.textContent='Проверяем обновления…';
+ download.hidden=true;
+ try{
+  const result=await checkWidgetUpdate(chrome,installedVersion);
+  if(result.state==='update'){
+   status.textContent='Браузер устанавливает версию '+result.version+'…';
+   chrome.runtime.reload();
+  }else if(result.state==='pilot-update'){
+   status.textContent='Доступна версия '+result.version+'. Скачайте ZIP, замените файлы в текущей папке виджета и перезагрузите его на странице расширений.';
+   download.hidden=false;
+  }else{
+   status.textContent={
+    latest:'Установлена актуальная версия.',
+    'pilot-latest':'В кабинете пока нет более новой версии.',
+    'pilot-unavailable':'Пакет обновления пока недоступен на сайте Call Bridge.',
+    throttled:'Браузер недавно проверял обновления. Повторите позже.'
+   }[result.state];
+  }
+ }catch{
+  status.textContent='Не удалось проверить обновления. Попробуйте позже.';
+ }finally{
+  button.disabled=false;
+ }
+};
