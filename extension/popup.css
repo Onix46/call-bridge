@@ -13,3 +13,28 @@
 .call-field > div{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .call-field .number{margin:0}
 .call-field button{flex-shrink:0}
+
+.display-settings{margin:12px 0;padding:8px 10px 10px;min-width:0;border:1px solid var(--line);border-radius:8px}
+.display-settings label{margin:4px 0}
+.display-settings select{font:inherit;max-width:100%;margin-bottom:8px;background:Canvas;color:CanvasText}
+.display-settings table{width:100%;border-collapse:collapse;font-size:12px}
+.display-settings th,.display-settings td{padding:5px;border-bottom:1px solid var(--line)}
+.display-settings th:first-child{text-align:left;overflow-wrap:anywhere;max-width:160px}
+.display-settings td{text-align:center}
+.display-settings input{width:auto;margin:0}
+.mini-window #workspace .toolbar,.mini-window .history-note,.mini-window .brand small,.mini-window #status[data-connected=true]{display:none}
+.mini-window header{padding:8px 10px}
+.mini-window header strong{font-size:15px}
+.mini-window .brand img{width:24px;height:24px;border-radius:5px}
+.mini-window .brand{gap:6px}
+.mini-window .header-actions button{padding:5px}
+.mini-window main{padding:4px 10px 8px}
+.mini-window article{padding:6px 8px;margin:4px 0}
+.mini-window .call-field{align-items:center;margin:4px 0}
+.mini-window .call-field button{padding:4px 6px}
+.mini-window .call-field .number{font-size:16px}
+.mini-window .field{margin:0}
+.mini-window .client{margin-top:4px;padding-top:4px}
+.mini-window .client:first-child{margin:0;padding:0;border:0}
+.mini-window #message:empty{display:none}
+.mini-window #copyStatus{position:sticky;bottom:0;background:Canvas;margin:4px 0 0;padding:3px 0}

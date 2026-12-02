@@ -1,10 +1,34 @@
-import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads,clientDisplayFields} from './widget.mjs';
+import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads,callWindowSize,callFieldOptions,fieldVisible,displayedCallFields} from './widget.mjs';
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
-const callWindow=location.hash==='#call-window';
+let windowMode=location.hash==='#call-window-mini'?'mini':'full';
+const callWindow=location.hash==='#call-window'||location.hash==='#call-window-mini';
+function updateWindowMode(){
+ document.body.classList.toggle('mini-window',windowMode==='mini');
+ el('toggleCallWindow').textContent=windowMode==='mini'?'Развернуть':'Свернуть';
+}
 if(callWindow){
  document.body.classList.add('call-window');
  document.title='Call Bridge · Входящие звонки';
+ updateWindowMode();
+ el('toggleCallWindow').hidden=false;
+ el('toggleCallWindow').onclick=async()=>{
+  const button=el('toggleCallWindow');
+  button.disabled=true;
+  try{
+   const next=windowMode==='mini'?'full':'mini';
+   const current=await chrome.windows.getCurrent();
+   if(current.state!=='normal')await chrome.windows.update(current.id,{state:'normal'});
+   await chrome.windows.update(current.id,callWindowSize(next));
+   windowMode=next;
+   history.replaceState(null,'',next==='mini'?'#call-window-mini':'#call-window');
+   updateWindowMode();
+   msg('');
+   await render();
+   if(next==='mini')window.scrollTo(0,0);
+  }catch{msg('Не удалось изменить размер окна.');}
+  finally{button.disabled=false;}
+ };
  el('hideCallWindow').hidden=false;
  el('hideCallWindow').onclick=async()=>{
   try{
@@ -61,23 +85,24 @@ async function pair(invitation){
 el('useInvite').onclick=()=>pair(true);
 el('save').onclick=()=>pair(false);
 el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
-el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token']);await chrome.storage.session.remove(['connected','connectionProblem','calls']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
+el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token','callDisplay']);await chrome.storage.session.remove(['connected','connectionProblem','calls','clientFields']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
 el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
-function callField(label,value,cls='field',buttonLabel='Копировать'){
+function callField({id,label,value}){
+ const isNumber=id==='phone';
  const row=node('div',undefined,'call-field');
- const text=node('div',undefined,cls);
+ const text=node('div',undefined,isNumber?'number':'field');
  const copyTarget=node('span',value);
- if(label)text.append(document.createTextNode(label+': '));
+ if(!isNumber)text.append(document.createTextNode(label+': '));
  text.append(copyTarget);
- const button=node('button',buttonLabel);
+ const button=node('button','Копировать');
  button.type='button';
- button.setAttribute('aria-label',label?'Копировать '+label:buttonLabel);
+ button.setAttribute('aria-label','Копировать поле «'+label+'»');
  button.onclick=async()=>{
   const status=el('copyStatus');
   status.hidden=false;
   try{
    await navigator.clipboard.writeText(value);
-   status.textContent=label?'Скопировано: '+label:'Номер скопирован';
+   status.textContent='Скопировано: '+label;
   }catch{
    const range=document.createRange();
    range.selectNodeContents(copyTarget);
@@ -91,33 +116,83 @@ function callField(label,value,cls='field',buttonLabel='Копировать'){
  return row;
 }
 
+let savingDisplay=Promise.resolve();
+function saveDisplay(change){
+ savingDisplay=savingDisplay.catch(()=>{}).then(async()=>{
+  const {callDisplay={}}=await chrome.storage.local.get('callDisplay');
+  await chrome.storage.local.set({callDisplay:change(callDisplay)});
+ });
+ savingDisplay.catch(()=>{msg('Не удалось сохранить настройки окна.');renderDisplaySettings().catch(()=>{});});
+}
+
+el('preferredWindow').onchange=event=>{
+ const mode=event.target.value;
+ saveDisplay(display=>({...display,mode}));
+};
+
+async function renderDisplaySettings(){
+ if(callWindow)return;
+ const [{clientFields},{callDisplay}]=await Promise.all([
+  chrome.storage.session.get('clientFields'),chrome.storage.local.get('callDisplay')
+ ]);
+ el('preferredWindow').value=callDisplay?.mode==='full'?'full':'mini';
+ el('displayFields').replaceChildren(...callFieldOptions(clientFields).map(({id,label})=>{
+  const row=node('tr');
+  const heading=node('th',label);
+  heading.scope='row';
+  row.append(heading);
+  for(const [mode,description] of [['mini','Компактное окно'],['full','Расширенное окно']]){
+   const cell=node('td');
+   const checkbox=node('input');
+   checkbox.type='checkbox';
+   checkbox.checked=fieldVisible(callDisplay,mode,id);
+   checkbox.setAttribute('aria-label',description+' — '+label);
+   checkbox.onchange=()=>{
+    const checked=checkbox.checked;
+    saveDisplay(display=>({...display,[mode]:{...display[mode],[id]:checked}}));
+   };
+   cell.append(checkbox);
+   row.append(cell);
+  }
+  return row;
+ }));
+}
+
 async function render(){
- const {calls=[]}=await chrome.storage.session.get('calls');
+ const [{calls=[]},{callDisplay}]=await Promise.all([
+  chrome.storage.session.get('calls'),chrome.storage.local.get('callDisplay')
+ ]);
  el('empty').hidden=calls.length>0;
- el('calls').replaceChildren(...calls.map(call=>{
+ const visibleCalls=windowMode==='mini'?calls.slice(0,1):calls;
+ el('calls').replaceChildren(...visibleCalls.map(call=>{
   const card=node('article');
-  const head=node('div',undefined,'callhead');
-  head.append(node('span',call.source||'Телефон'),node('time',new Date(call.time).toLocaleTimeString()));
-  card.append(head);
-  card.append(call.phone?callField('',call.phone,'number','Копировать номер'):node('div','Номер скрыт','number'));
-  if(call.name)card.append(callField('Контакт',call.name));
-  const clients=Array.isArray(call.clients)?call.clients:[];
-  for(const client of clients){
+  if(windowMode==='full'){
+   const head=node('div',undefined,'callhead');
+   head.append(node('span',call.source||'Телефон'),node('time',new Date(call.time).toLocaleTimeString()));
+   card.append(head);
+  }
+  const fields=displayedCallFields(call,callDisplay,windowMode);
+  if(!call.phone&&fieldVisible(callDisplay,windowMode,'phone'))card.append(node('div','Номер скрыт','number'));
+  card.append(...fields.basic.map(callField));
+  for(const client of fields.clients){
    const details=node('div',undefined,'client');
-   for(const [label,value] of clientDisplayFields(client))details.append(callField(label,value));
+   details.append(...client.map(callField));
    card.append(details);
   }
-  if(!clients.length)card.append(node('div','В локальной базе не найден','muted'));
+  if(!fields.basic.length&&!fields.clients.length&&(call.phone||!fieldVisible(callDisplay,windowMode,'phone')))card.append(node('div','Нет данных для выбранных полей','muted'));
+  else if(windowMode==='full'&&!call.clients?.length)card.append(node('div','В локальной базе не найден','muted'));
   return card;
  }));
 }
 
 chrome.storage.onChanged.addListener((changes,area)=>{
+ if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }
 });
 chrome.action.setBadgeText({text:''});
+renderDisplaySettings().catch(()=>{});
 screen().catch(()=>msg('Не удалось прочитать настройки.'));
 
 const installedVersion=chrome.runtime.getManifest().version;

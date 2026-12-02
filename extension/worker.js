@@ -14,8 +14,9 @@ async function connect(){
  ws.onmessage=e=>enqueue(async()=>{
  if(socket!==ws||generation!==epoch)return;
  let m;try{m=JSON.parse(e.data);}catch{return;}
- if(m.type==='ready'){ready=true;clearTimeout(deadline);await chrome.storage.session.set({connected:true,connectionProblem:''});return;}
- if(m.type!=='call'||!Array.isArray(m.clients))return;
+ if(m.type==='ready'){ready=true;clearTimeout(deadline);await chrome.storage.session.set({connected:true,connectionProblem:'',clientFields:Array.isArray(m.fields)?m.fields:null});return;}
+ if(ready&&m.type==='client-fields'&&Array.isArray(m.fields)){await chrome.storage.session.set({clientFields:m.fields});return;}
+ if(!ready||m.type!=='call'||!Array.isArray(m.clients))return;
  const {calls=[]}=await chrome.storage.session.get('calls');const next=appendCall(calls,m);
  if(next===calls||socket!==ws||generation!==epoch)return;
  await chrome.storage.session.set({calls:next});if(generation!==epoch)return;
@@ -25,7 +26,7 @@ async function connect(){
  try { await showCallWindow(chrome); }
  catch {
   if(generation!==epoch)return;
-  await chrome.notifications.create(m.id,{type:'basic',iconUrl:'icon.png',title:(m.source||'Телефон')+': '+(m.clients[0]?.name||m.name||'Неизвестный абонент'),message:[m.phone||'Номер скрыт',...m.clients.map(c=>[c.company,c.manager,c.note].filter(Boolean).join(' · '))].join('\n').slice(0,500)});
+  await chrome.notifications.create(m.id,{type:'basic',iconUrl:'icon.png',title:'Входящий звонок',message:'Откройте виджет Call Bridge, чтобы посмотреть данные.'});
  }
  });
  ws.onclose=e=>{
