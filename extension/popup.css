@@ -38,3 +38,15 @@
 .mini-window .client:first-child{margin:0;padding:0;border:0}
 .mini-window #message:empty{display:none}
 .mini-window #copyStatus{position:sticky;bottom:0;background:Canvas;margin:4px 0 0;padding:3px 0}
+
+/* Local direct messages */
+.chat-panel{margin-top:18px;padding:14px;border:1px solid #dfe6e9;border-radius:12px;background:#fff}
+.chat-panel h2{margin:0 0 8px;font-size:16px}
+.chat-panel select{width:100%;margin:4px 0 10px}
+.chat-messages{max-height:270px;min-height:70px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:10px;background:#f7f9fa;border-radius:8px}
+.chat-item{display:flex;flex-direction:column;gap:4px;max-width:90%;align-self:flex-start;background:#e7edf0;border-radius:9px;padding:8px 10px;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-item.own{align-self:flex-end;background:#e4f2e7}
+.chat-item small{font-size:10px;opacity:.65}
+#chatForm{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+#chatForm textarea{width:100%;box-sizing:border-box}
+body.call-window .chat-panel{display:none}
