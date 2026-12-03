@@ -61,6 +61,10 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license,publish
  }
  if(req.url==='/setup-status')return send(200,license.setup());
  if(req.url==='/license-status')return send(200,await license.status());
+ if(req.url==='/license-logout'){
+  if(activating)return send(409,{error:'Дождитесь окончания входа в аккаунт.'});
+  return send(200,license.signOut());
+ }
  if(['/device-start','/device-poll','/device-cancel'].includes(req.url)){
  if(activating)return send(409,{error:'Активация уже выполняется'});
  activating=true;try{return send(200,await (req.url==='/device-start'?license.deviceStart():req.url==='/device-poll'?license.devicePoll():license.deviceCancel()));}finally{activating=false;}
