@@ -27,30 +27,41 @@ const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
 
-function setupRoute() {
+function recentlySeenPhones() {
  const cutoff=Date.now()-45*60*1000;
- const connected=new Set([...sockets.clients].filter(client=>
-  client.readyState===WebSocket.OPEN&&canDeliver(client.workstation)
+ return config.phones.filter(phone=>phone.enabled!==false&&(phonePresence.get(phone.token)??0)>cutoff);
+}
+
+function activeWorkstations() {
+ return new Set([...sockets.clients].filter(client=>
+  client.workstation&&client.readyState===WebSocket.OPEN&&canDeliver(client.workstation)
  ).map(client=>client.workstation));
+}
+
+function setupRoute(phones=recentlySeenPhones(),connected=activeWorkstations()) {
  const allowed=new Set();
- for(const phone of config.phones){
-  if(phone.enabled===false||(phonePresence.get(phone.token)??0)<=cutoff)continue;
+ for(const phone of phones){
   for(const id of recipients(config,phone.id))if(connected.has(id))allowed.add(id);
  }
+ return allowed;
+}
+
+function reportRoute() {
+ const allowed=setupRoute();
  if(allowed.size)onboarding?.mark('route');
  return allowed;
 }
 
 function reportSetup() {
  if(config.workstations.some(workstation=>workstation.enabled!==false))onboarding?.mark('workstation');
- setupRoute();
+ reportRoute();
  onboarding?.schedule();
 }
 
 function markPhone(phone) {
  phonePresence.set(phone.token,Date.now());
  onboarding?.mark('phone');
- setupRoute();
+ reportRoute();
 }
 
 function testEvent(){
@@ -107,7 +118,7 @@ server.on('upgrade',(req,socket,head)=>{
  sockets.handleUpgrade(req,socket,head,c=>{
  const timer=setTimeout(()=>c.close(1008),5000);
  c.on('error',()=>{});c.on('close',()=>clearTimeout(timer));
- c.on('pong',()=>{if(c.workstation&&canDeliver(c.workstation)){c.isAlive=true;onboarding?.mark('widget');setupRoute();}});
+ c.on('pong',()=>{if(c.workstation&&canDeliver(c.workstation)){c.isAlive=true;onboarding?.mark('widget');reportRoute();}});
  c.on('message',async raw=>{
  if(c.workstation){
   const message=raw.toString();
@@ -121,7 +132,7 @@ server.on('upgrade',(req,socket,head)=>{
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
  c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clients.fields()}));
- onboarding?.mark('widget');setupRoute();
+ onboarding?.mark('widget');reportRoute();
  });
  });
 });
@@ -159,10 +170,19 @@ function installLicense(settings){
  return {activated:true};
 }
 startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);reportSetup();},clients,pairing,{
- setup:()=>{const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:[...sockets.clients].filter(c=>c.workstation&&c.readyState===WebSocket.OPEN&&canDeliver(c.workstation)).length,excelLoaded:clients.status().loaded});const tls=tlsStatus(s.addresses);return {...s,addresses:tls.addresses,tls,excel:clients.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,discovery:discoveryRecord(secure,tls.addresses)};},
+ setup:()=>{
+  const phones=recentlySeenPhones();
+  const workstations=activeWorkstations();
+  const excel=clients.status();
+  const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:workstations.size,excelLoaded:excel.loaded});
+  const tls=tlsStatus(s.addresses);
+  return {...s,addresses:tls.addresses,tls,excel,caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,
+   discovery:discoveryRecord(secure,tls.addresses),connectedPhones:phones.length,routeReady:setupRoute(phones,workstations).size>0,
+   testConfirmed:onboarding?.testConfirmed()??false};
+ },
  trustCertificate,
  testCall,
- onboardingTest:()=>broadcast(testEvent(),setupRoute(),true),
+ onboardingTest:()=>broadcast(testEvent(),reportRoute(),true),
  status:async()=>{
   let loginUrl=null;
   try{loginUrl=accountUrl(loadAuthority());}catch{}
