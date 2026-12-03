@@ -149,11 +149,20 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
  }
  const {widget,messages} = await connect(seatToken);
  const extra = await connect(extraSeatToken);
+ async function assertReadiness(connectedPhones,routeReady,testConfirmed) {
+  const state = await result('/setup-status');
+  assert.equal(state.connectedSeats,2);
+  assert.deepEqual({connectedPhones:state.connectedPhones,routeReady:state.routeReady,testConfirmed:state.testConfirmed},
+   {connectedPhones,routeReady,testConfirmed});
+ }
+ await assertReadiness(0,false,false);
  assert.equal((await local('/onboarding-test-call')).status,409);
  assert.equal((await securePost('/phone-presence',{},seatToken)).status,401);
  assert.equal((await securePost('/phone-presence',{},phoneToken)).status,200);
  assert.equal((await local('/onboarding-test-call')).status,409);
+ await assertReadiness(1,false,false);
  await result('/change',{op:'routes',routes:[{phone:phone.id,workstation:seat.id}]});
+ await assertReadiness(1,true,false);
  assert.deepEqual(await result('/test-call'),{count:2});
  const preview = await waitFor(()=>messages.find(message=>message.type==='call'),'widget-only test');
  widget.send('received:'+preview.id);
@@ -167,6 +176,7 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
  assert.deepEqual(extra.messages.filter(message=>message.type==='call').map(message=>message.id),[preview.id]);
  widget.send('received:'+call.id);
  const completed = await waitFor(()=>reports.find(report=>report.test),'confirmed call report',13000);
+ await assertReadiness(1,true,true);
  assert.equal(completed.route,beforeReceipt.route);
  assert.deepEqual(Object.keys(completed),Object.keys(blank));
  const permits = requests.filter(([path])=>path==='/v1/lease').map(([,body])=>body);
