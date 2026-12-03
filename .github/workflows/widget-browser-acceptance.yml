@@ -1,0 +1,30 @@
+name: Widget browser acceptance
+on:
+  push:
+    branches: [test/widget-chromium-smoke]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --no-save --package-lock=false @playwright/test@1.57.0 ws@8.18.3
+      - run: npx playwright install --with-deps chromium
+      - name: Run Chromium against the approved widget ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test_dir=$(mktemp -d)
+          trap 'rm -rf "$test_dir"' EXIT
+          curl --fail --silent --show-error --location --max-time 60 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15615116685/zip" --output "$test_dir/widget.zip"
+          printf '%s  %s\n' '3309d6f7a67dd8685d89d4fde8c3f39eebc84745f5a1c4428b1381226d5f0a9c' "$test_dir/widget.zip" | sha256sum -c -
+          unzip -q "$test_dir/widget.zip" -d "$test_dir/widget"
+          node scripts/widget-chromium-smoke.mjs "$test_dir/widget"
