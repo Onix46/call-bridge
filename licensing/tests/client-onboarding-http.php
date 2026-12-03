@@ -8,6 +8,10 @@ if (!isset($db) || PHP_SAPI !== 'cli' || getenv('CB_INTEGRATION_TEST') !== '1') 
 require_once __DIR__.'/../src/PilotArtifacts.php';
 
 function checkPilotDownloadsHttp(callable $request, string $directory): void {
+ [, $account] = $request('/account');
+ check(str_contains($account,'<a class="btn" href="/account/start">Загрузки и инструкции</a>'),
+  'HTTP active customer account links to the catalog using the primary button style');
+
  $download = '/account/start?package=windows';
  [, $catalog] = $request('/account/start');
  [, $wizard] = $request('/account/onboarding');
@@ -43,6 +47,8 @@ function checkPilotDownloadsHttp(callable $request, string $directory): void {
  [, $catalog] = $request('/account/start');
  [, $wizard] = $request('/account/onboarding');
  [$status,$body,,$headers] = $request($download);
+ check(!preg_match('/Версия\s+\d+\.\d+\.\d+/u',$catalog),
+  'HTTP customer catalog hides package version labels');
  $windowsLink = 'href="'.$download.'">Скачать установщик Windows (.exe)</a>';
  check(str_contains($catalog,$windowsLink) && str_contains($wizard,$windowsLink) && $status === 200 && $body === $payload
   && in_array('Content-Disposition: attachment; filename="CallBridge-Setup.exe"',$headers,true),

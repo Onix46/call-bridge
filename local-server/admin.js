@@ -400,7 +400,10 @@ run(async () => {
  config = state;
  renderDevices();
  await Promise.all([refreshSetup(), refreshLicense()]);
-}, text => msg(text + ' — откройте ссылку из консоли шлюза.'));
+}, text => {
+ if (text !== 'Нет доступа') return msg(text);
+ msg('Нет доступа. В Windows выберите «Открыть локальную панель» в меню значка Call Bridge рядом с часами. Если шлюз запущен из терминала, откройте ссылку, которую он показал при запуске.');
+});
 
 bind('onboardingTest', async () => {
  await api('/onboarding-test-call');
