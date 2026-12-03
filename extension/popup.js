@@ -185,8 +185,40 @@ async function render(){
  }));
 }
 
+async function renderChat(){
+ if(callWindow)return;
+ const {chatMessages=[],chatPeers=[],chatSelf,chatError}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError']);
+ const select=el('chatPeer'),previous=select.value;
+ select.replaceChildren(...chatPeers.map(peer=>{
+  const option=node('option',peer.name);option.value=peer.id;return option;
+ }));
+ if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
+ const peer=select.value;
+ el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
+  const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
+  item.append(node('span',m.text),node('small',new Date(m.time).toLocaleString()));
+  return item;
+ }));
+ el('chatText').disabled=!peer;
+ el('chatForm').querySelector('button').disabled=!peer;
+ el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
+}
+el('chatPeer').onchange=()=>renderChat().catch(()=>{});
+el('chatForm').onsubmit=async event=>{
+ event.preventDefault();
+ const to=el('chatPeer').value,text=el('chatText').value.trim();
+ if(!to||!text)return;
+ const button=el('chatForm').querySelector('button');button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-send',to,text});
+  if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
+  el('chatText').value='';el('chatStatus').textContent='Отправляем…';
+ }catch(error){el('chatStatus').textContent=error.message||'Ошибка отправки';}
+ finally{button.disabled=false;}
+};
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError))renderChat().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }
@@ -194,6 +226,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
 chrome.action.setBadgeText({text:''});
 renderDisplaySettings().catch(()=>{});
 screen().catch(()=>msg('Не удалось прочитать настройки.'));
+renderChat().catch(()=>{});
 
 const installedVersion=chrome.runtime.getManifest().version;
 el('widgetVersion').textContent='Версия '+installedVersion;
