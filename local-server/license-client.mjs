@@ -17,5 +17,21 @@ export function createLicenseClient(settings,{request=fetch,now=()=>Math.floor(D
   }catch{return valid(id);}})();
   pending.set(id,task);try{return await task;}finally{pending.delete(id);}
  }
- return {valid,renew};
+ async function accountEmail() {
+  try {
+   const url = new URL('/v1/installation/account', endpoint);
+   const response = await request(url.href, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(3000),
+    headers: {Authorization: 'Bearer '+settings.token},
+   });
+   if (!response.ok) return null;
+   const {email} = await response.json();
+   return typeof email === 'string' && email.length > 0 && email.length <= 254 ? email : null;
+  } catch {
+   return null;
+  }
+ }
+ return {valid,renew,accountEmail};
 }
