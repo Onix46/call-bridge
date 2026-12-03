@@ -5,6 +5,46 @@ declare(strict_types=1);
 if (!isset($db) || PHP_SAPI !== 'cli' || getenv('CB_INTEGRATION_TEST') !== '1') {
  throw new RuntimeException('Run through the isolated MySQL integration test');
 }
+require_once __DIR__.'/../src/PilotArtifacts.php';
+
+function checkPilotDownloadsHttp(callable $request, string $directory): void {
+ $download = '/account/start?package=windows';
+ [, $catalog] = $request('/account/start');
+ check(!str_contains($catalog,'href="'.$download.'"') && $request($download)[0] === 404,
+  'HTTP absent package has no link and returns 404');
+ check($request('/account/downloads')[0] === 403, 'HTTP regular client cannot open owner package import');
+
+ // Windows packages have an archive digest and a separate digest for the extracted file.
+ $payload = "test-only\0installer";
+ $digest = hash('sha256',$payload);
+ $installer = $directory.'/'.$digest.'-CallBridge-Setup.exe';
+ $manifestPath = $directory.'/manifest.json';
+ $manifest = [];
+ foreach (['windows','widget'] as $kind) {
+  $release = PilotArtifacts::APPROVED[$kind];
+  $manifest[$kind] = [
+   'version'=>$release['version'],'commit'=>$release['commit'],'sha256'=>$digest,'bytes'=>strlen($payload),
+  ];
+ }
+ file_put_contents($installer,$payload);
+ file_put_contents($directory.'/'.$digest.'-CallBridge-Widget.zip',$payload);
+ file_put_contents($manifestPath,json_encode($manifest,JSON_THROW_ON_ERROR));
+ check($request('/v1/widget-version')[0] === 404, 'HTTP widget catalog rejects an unapproved digest');
+
+ [, $catalog] = $request('/account/start');
+ [$status,$body,,$headers] = $request($download);
+ check(str_contains($catalog,'href="'.$download.'"') && $status === 200 && $body === $payload
+  && in_array('Content-Disposition: attachment; filename="CallBridge-Setup.exe"',$headers,true),
+  'HTTP client receives the verified installer bytes as an attachment');
+
+ file_put_contents($installer,str_repeat('x',strlen($payload)));
+ check($request($download)[0] === 503, 'HTTP refuses a same-size installer with corrupted bytes');
+
+ file_put_contents($installer,$payload);
+ $manifest['windows']['commit'] = str_repeat('0',40);
+ file_put_contents($manifestPath,json_encode($manifest,JSON_THROW_ON_ERROR));
+ check($request($download)[0] === 404, 'HTTP refuses an installer from a different commit');
+}
 
 function checkClientOnboardingHttp(PDO $db): void {
  $portProbe = stream_socket_server('tcp://127.0.0.1:0');
@@ -64,7 +104,7 @@ function checkClientOnboardingHttp(PDO $db): void {
     if (preg_match('/^Set-Cookie: (PHPSESSID=[^;]+)/i', $header, $match)) $cookie = $match[1];
     if (stripos($header, 'Location: ')===0) $location = substr($header, 10);
    }
-   return [$status, $response, $location];
+   return [$status, $response, $location, $http_response_header];
   };
   $csrf = static function (string $html): string {
    if (!preg_match('/name="csrf" value="([a-f0-9]{64})"/', $html, $match)) throw new RuntimeException('Missing CSRF input');
@@ -75,12 +115,14 @@ function checkClientOnboardingHttp(PDO $db): void {
    return $status === 200 && str_contains($html, '<h3>'.$step.'</h3>');
   };
 
+  [$status,,$location] = $request('/account/start?package=windows');
+  check($status === 303 && $location === '/login', 'HTTP guest must sign in to download an installer');
   [, $registration] = $request('/register');
   [$status,,$location] = $request('/register', [
    'csrf'=>$csrf($registration), 'email'=>bin2hex(random_bytes(8)).'@example.invalid', 'password'=>'test-only-password-2030',
   ]);
   check($status === 303 && $location === '/account', 'HTTP new client registers');
-  check($request('/account/start')[0] === 403, 'HTTP new client must verify email');
+  check($request('/account/start?package=windows')[0] === 403, 'HTTP new client must verify email before downloading');
   $message = is_file($mail) ? file_get_contents($mail) : '';
   check(preg_match('/Code: ([a-f0-9]{64})/', $message, $code) === 1,'HTTP captures verification email locally');
   [, $verification] = $request('/verify-email');
@@ -88,6 +130,8 @@ function checkClientOnboardingHttp(PDO $db): void {
   check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
   [$status] = $request('/owner');
   check($status === 403, 'HTTP client has no owner access');
+  checkPilotDownloadsHttp($request,$directory);
+  check($next('Установите Call Bridge Server'), 'HTTP downloading the installer does not advance onboarding');
 
   $verifier = bin2hex(random_bytes(32));
   [$status, $json] = $request('/v1/device/start', null, ['challenge'=>hash('sha256', $verifier)]);
