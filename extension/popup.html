@@ -4,7 +4,13 @@
 <main>
 <section id="welcome" hidden><div class="welcome-symbol" aria-hidden="true">≋</div><h1>Добро пожаловать!</h1><p>Подключите своё рабочее место, чтобы получать звонки и находить клиентов.</p><button id="begin" class="primary wide">Подключить рабочее место</button><p class="muted">Регистрация сотрудника на сайте не нужна.</p></section>
 <section id="setup" hidden><h1>Подключение к организации</h1><p>Вставьте приглашение, полученное от администратора вашей компании.</p><label>Приглашение администратора<textarea id="invite" rows="3" autocomplete="off" spellcheck="false" placeholder="Вставьте приглашение"></textarea></label><button id="useInvite" class="primary wide">Подключиться</button><details id="settings"><summary>Расширенные настройки</summary><label>Адрес локального сервера<input id="address" placeholder="https://192.168.1.10:8765" autocomplete="off"></label><label>Одноразовый код<input id="token" type="password" autocomplete="off"></label><button id="probe">Проверить сервер</button> <button id="save">Подключить</button></details><button id="back" class="quiet">Назад</button></section>
-<section id="workspace" hidden><div id="offline" class="notice" hidden><p id="connectionProblem" role="status"></p><button id="retryConnection">Повторить подключение</button></div><div class="toolbar"><h1>Последние звонки</h1><div class="call-actions"><button id="openCallWindow" type="button">Открыть окно</button><button id="clear">Очистить</button></div></div><div id="calls"></div><p id="empty">Звонков пока нет.</p><p class="muted history-note">Последние 20 звонков — только в текущем сеансе браузера.</p><details><summary>Настройки рабочего места</summary>
+<section id="workspace" hidden><div id="offline" class="notice" hidden><p id="connectionProblem" role="status"></p><button id="retryConnection">Повторить подключение</button></div><div class="toolbar"><h1>Последние звонки</h1><div class="call-actions"><button id="openCallWindow" type="button">Открыть окно</button><button id="clear">Очистить</button></div></div><div id="calls"></div><p id="empty">Звонков пока нет.</p><p class="muted history-note">Последние 20 звонков — только в текущем сеансе браузера.</p><section class="chat-panel" aria-label="Личный чат">
+<div class="toolbar"><h2>Сообщения коллегам</h2></div>
+<label for="chatPeer">Сотрудник</label><select id="chatPeer"></select>
+<div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+<form id="chatForm"><label for="chatText">Сообщение</label><textarea id="chatText" maxlength="2000" rows="2" placeholder="Написать сообщение…"></textarea><button type="submit" class="primary">Отправить</button></form>
+<p id="chatStatus" class="muted" role="status"></p>
+</section><details><summary>Настройки рабочего места</summary>
 <fieldset class="display-settings">
 <legend>Окно входящего звонка</legend>
 <label for="preferredWindow">Открывать при звонке</label>
