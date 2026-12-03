@@ -42,10 +42,11 @@ function sendChat(client,payload){
   client.send(JSON.stringify(payload));
 }
 async function chatHistory(client){
- let messages=[];
+ let messages=[],error=false;
  try{messages=await chat.history(client.workstation,undefined,config.workstations);}
- catch{sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});}
+ catch{error=true;}
  sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation});
+ if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
  let data;try{data=JSON.parse(raw);}catch{return;}
