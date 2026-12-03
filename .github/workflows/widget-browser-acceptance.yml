@@ -27,4 +27,4 @@ jobs:
           curl --fail --silent --show-error --location --max-time 60 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15615116685/zip" --output "$test_dir/widget.zip"
           printf '%s  %s\n' '3309d6f7a67dd8685d89d4fde8c3f39eebc84745f5a1c4428b1381226d5f0a9c' "$test_dir/widget.zip" | sha256sum -c -
           unzip -q "$test_dir/widget.zip" -d "$test_dir/widget"
-          node scripts/widget-chromium-smoke.mjs "$test_dir/widget"
+          xvfb-run -a node scripts/widget-chromium-smoke.mjs "$test_dir/widget"

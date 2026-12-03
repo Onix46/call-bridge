@@ -24,7 +24,7 @@ try {
   });
  }));
  context = await chromium.launchPersistentContext(profile,{
-  channel:'chromium',headless:true,
+  channel:'chromium',headless:false,viewport:null,
   args:['--disable-extensions-except='+folder,'--load-extension='+folder],
  });
  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker',{timeout:15000});
