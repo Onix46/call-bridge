@@ -30,7 +30,7 @@ function chatPath(settings){
  return 'chat-data/'+id+'/messages.json';
 }
 let chat=localChatStore(chatPath(storedLicense));
-await chat.load();
+await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
 const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
@@ -42,7 +42,9 @@ function sendChat(client,payload){
   client.send(JSON.stringify(payload));
 }
 async function chatHistory(client){
- const messages=await chat.history(client.workstation,undefined,config.workstations);
+ let messages=[];
+ try{messages=await chat.history(client.workstation,undefined,config.workstations);}
+ catch{sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});}
  sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation});
 }
 async function chatMessage(client,raw){
