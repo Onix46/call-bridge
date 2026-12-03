@@ -42,6 +42,7 @@ internal static class CallBridgeTray
         private readonly ContextMenuStrip menu;
         private readonly ToolStripMenuItem status;
         private readonly ToolStripMenuItem open;
+        private readonly ToolStripMenuItem copyLink;
         private readonly System.Windows.Forms.Timer timer;
         private readonly object logLock = new object();
         private Process gateway;
@@ -53,9 +54,10 @@ internal static class CallBridgeTray
             this.showPanel = showPanel;
             status = new ToolStripMenuItem("Запуск шлюза…") { Enabled = false };
             open = new ToolStripMenuItem("Открыть локальную панель", null, (s, e) => RequestPanel()) { Enabled = false };
+            copyLink = new ToolStripMenuItem("Скопировать ссылку на локальную панель", null, (s, e) => CopyPanelLink()) { Enabled = false };
             menu = new ContextMenuStrip();
             menu.Items.AddRange(new ToolStripItem[] {
-                status, open, new ToolStripSeparator(),
+                status, open, copyLink, new ToolStripSeparator(),
                 new ToolStripMenuItem("Журнал запуска", null, (s, e) => OpenLog()),
                 new ToolStripMenuItem("Перезапустить шлюз", null, (s, e) => StartGateway()),
                 new ToolStripMenuItem("Выход", null, (s, e) => ExitThread())
@@ -79,6 +81,7 @@ internal static class CallBridgeTray
             StopGateway();
             status.Text = "Запуск шлюза…";
             open.Enabled = false;
+            copyLink.Enabled = false;
             try
             {
                 Directory.CreateDirectory(dataDirectory);
@@ -122,6 +125,7 @@ internal static class CallBridgeTray
             if (url == null) return;
             status.Text = "Шлюз работает";
             open.Enabled = true;
+            copyLink.Enabled = true;
             if (openWhenReady)
             {
                 openWhenReady = false;
@@ -139,6 +143,18 @@ internal static class CallBridgeTray
             string url = panelUrl;
             if (url == null) openWhenReady = true;
             else OpenTarget(url);
+        }
+
+        private void CopyPanelLink()
+        {
+            string url = panelUrl;
+            if (url == null) return;
+
+            try { Clipboard.SetText(url); }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                MessageBox.Show("Не удалось скопировать ссылку. Повторите попытку.", "Call Bridge Server");
+            }
         }
 
         private void StopGateway()
@@ -169,6 +185,7 @@ internal static class CallBridgeTray
             WriteLog(reason);
             status.Text = "Шлюз остановлен";
             open.Enabled = false;
+            copyLink.Enabled = false;
             icon.ShowBalloonTip(5000, "Call Bridge Server",
                 "Шлюз остановлен. В меню значка доступны журнал запуска и перезапуск.", ToolTipIcon.Error);
         }
