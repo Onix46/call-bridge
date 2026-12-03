@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import {clientDirectory} from './clients.mjs';
-import {activate,loadAuthority,saveActivation,accountUrl} from './activation.mjs';
+import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {startAdmin} from './admin.mjs';
@@ -135,6 +135,19 @@ server.listen(8765,bind,()=>{
 });
 
 let deviceFlow=null;
+
+function signOut() {
+ clearActivation();
+ onboarding?.stop();
+ licensing=null;
+ onboarding=null;
+ deviceFlow=null;
+ phonePresence.clear();
+ pairing.invalidate();
+ for(const client of sockets.clients)client.terminate();
+ return {activated:false};
+}
+
 function installLicense(settings){
  const next=createLicenseClient(settings);
  saveActivation(settings);
@@ -153,9 +166,12 @@ startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of soc
  status:async()=>{
   let loginUrl=null;
   try{loginUrl=accountUrl(loadAuthority());}catch{}
-  const accountEmail = licensing ? await licensing.accountEmail() : null;
-  return {configured:!!loginUrl,activated:!!licensing,development,loginUrl,accountEmail};
+  const currentLicense=licensing;
+  const accountEmail=currentLicense ? await currentLicense.accountEmail() : null;
+  return {configured:!!loginUrl,activated:!!licensing,development,loginUrl,
+   accountEmail:currentLicense===licensing ? accountEmail : null};
  },
+ signOut,
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
  deviceCancel:()=>{deviceFlow=null;return {cancelled:true};},
