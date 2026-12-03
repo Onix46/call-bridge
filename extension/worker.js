@@ -15,6 +15,15 @@ async function connect(){
  if(socket!==ws||generation!==epoch)return;
  let m;try{m=JSON.parse(e.data);}catch{return;}
  if(m.type==='ready'){ready=true;clearTimeout(deadline);await chrome.storage.session.set({connected:true,connectionProblem:'',clientFields:Array.isArray(m.fields)?m.fields:null});return;}
+ if(ready&&m.type==='chat-history'&&Array.isArray(m.messages)&&Array.isArray(m.peers)){
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatError:''});return;
+ }
+ if(ready&&m.type==='chat-message'&&m.message){
+  const {chatMessages=[]}=await chrome.storage.session.get('chatMessages');
+  if(!chatMessages.some(x=>x.id===m.message.id))await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatError:''});
+  return;
+ }
+ if(ready&&m.type==='chat-error'){await chrome.storage.session.set({chatError:String(m.error||'Ошибка отправки')});return;}
  if(ready&&m.type==='client-fields'&&Array.isArray(m.fields)){await chrome.storage.session.set({clientFields:m.fields});return;}
  if(!ready||m.type!=='call'||!Array.isArray(m.clients))return;
  const {calls=[]}=await chrome.storage.session.get('calls');const next=appendCall(calls,m);
@@ -51,6 +60,12 @@ chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address
 chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
  if(sender.id!==chrome.runtime.id)return;
+ if(message?.type==='chat-send'){
+  const {to,text}=message;
+  if(socket?.readyState!==1){reply({ok:false,error:'Шлюз не подключён'});return;}
+  if(typeof to!=='string'||typeof text!=='string'||!text.trim()||text.length>2000){reply({ok:false,error:'Проверьте текст сообщения'});return;}
+  socket.send(JSON.stringify({type:'chat-send',to,text}));reply({ok:true});return;
+ }
  if(message?.type==='retry-connection'){
   connect();
   reply({ok:true});
