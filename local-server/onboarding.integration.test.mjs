@@ -21,7 +21,7 @@ async function waitFor(get, description, timeout=5000) {
  throw Error('Timed out waiting for '+description);
 }
 
-test('licensed gateway reports onboarding milestones and requires receipt from the routed seat', {
+test('licensed gateway reports onboarding, signs out and connects a different account', {
  skip:process.env.CB_TEST_OPENSSL!=='1', timeout:45000
 }, async t=>{
  const directory = await mkdtemp(join(tmpdir(),'cb-onboarding-'));
@@ -44,19 +44,25 @@ test('licensed gateway reports onboarding milestones and requires receipt from t
  const [key,cert] = await Promise.all([readFile(keyPath),readFile(certPath)]);
  const {publicKey,privateKey} = generateKeyPairSync('ed25519');
  const installation = randomUUID(), token = randomBytes(32).toString('hex');
+ const nextInstallation = randomUUID(), nextToken = randomBytes(32).toString('hex');
+ let deviceCredentials = {installation,token};
  const reports = [], requests = [];
  authority = https.createServer({key,cert},async (req,res)=>{
   let raw = '';
   for await (const chunk of req) raw += chunk;
-  const body = JSON.parse(raw);
+  const body = raw ? JSON.parse(raw) : null;
   requests.push([req.url,body]);
   const reply = (status,response)=>{
    res.writeHead(status,{'Content-Type':'application/json'});
    res.end(JSON.stringify(response));
   };
   if (req.url==='/v1/device/start') return reply(200,{id:'1'.repeat(64)});
-  if (req.url==='/v1/device/poll') return reply(200,{installation,token});
-  if (req.headers.authorization!=='Bearer '+token) return reply(403,{});
+  if (req.url==='/v1/device/poll') return reply(200,deviceCredentials);
+  const oldAccount = req.headers.authorization==='Bearer '+token;
+  const newAccount = req.headers.authorization==='Bearer '+nextToken;
+  if (!oldAccount && !newAccount) return reply(403,{});
+  if (req.url==='/v1/installation/account')
+   return reply(200,{email:oldAccount ? 'old@example.invalid' : 'new@example.invalid'});
   if (req.url==='/v1/onboarding') {
    reports.push(body);
    return reply(200,{ok:true});
@@ -64,7 +70,8 @@ test('licensed gateway reports onboarding milestones and requires receipt from t
   if (req.url==='/v1/lease') {
    const now = Math.floor(Date.now()/1000);
    const payload = Buffer.from(JSON.stringify({
-    v:1,aud:'call-bridge-seat',installation,seat:body.seat,iat:now,exp:now+60
+    v:1,aud:'call-bridge-seat',installation:oldAccount ? installation : nextInstallation,
+    seat:body.seat,iat:now,exp:now+60
    }));
    return reply(200,{payload:payload.toString('base64'),signature:sign(null,payload,privateKey).toString('base64')});
   }
@@ -168,4 +175,35 @@ test('licensed gateway reports onboarding milestones and requires receipt from t
   assert.deepEqual(Object.keys(permit),['seat']);
   assert.ok(permit.seat!==seat.id&&permit.seat!==extraSeat.id);
  }
+
+ assert.equal((await result('/license-status')).accountEmail,'old@example.invalid');
+ const unauthorized = await fetch(origin+'/license-logout',{
+  method:'POST', headers:{Origin:origin}, signal:AbortSignal.timeout(5000)
+ });
+ assert.equal(unauthorized.status,403);
+ assert.equal((await result('/license-status')).activated,true);
+
+ const configPath = join(directory,'local-config.json');
+ const previousConfig = await readFile(configPath,'utf8');
+ const widgetClosed = once(widget,'close');
+ const extraClosed = once(extra.widget,'close');
+ assert.deepEqual(await result('/license-logout'),{activated:false});
+ await Promise.all([widgetClosed,extraClosed]);
+ await assert.rejects(readFile(join(directory,'license-config.json')),{code:'ENOENT'});
+ assert.equal(await readFile(configPath,'utf8'),previousConfig);
+ const signedOut = await result('/license-status');
+ assert.equal(signedOut.activated,false);
+ assert.equal(signedOut.accountEmail,null);
+ assert.equal((await local('/test-call')).status,409);
+
+ deviceCredentials = {installation:nextInstallation,token:nextToken};
+ await result('/device-start');
+ assert.deepEqual(await result('/device-poll'),{activated:true});
+ assert.equal((await result('/license-status')).accountEmail,'new@example.invalid');
+ const activeLicense=JSON.parse(await readFile(join(directory,'license-config.json'),'utf8'));
+ assert.equal(activeLicense.installation,nextInstallation);
+ assert.equal(await readFile(configPath,'utf8'),previousConfig);
+ const reconnected = await connect(seatToken);
+ assert.deepEqual(await result('/test-call'),{count:1});
+ await waitFor(()=>reconnected.messages.some(message=>message.type==='call'),'call after switching accounts');
 });

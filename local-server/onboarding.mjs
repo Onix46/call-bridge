@@ -11,17 +11,19 @@ export function onboardingReporter(settings, {
  let saved = {};
  try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch {}
  const status = Object.fromEntries(fields.map(key => [key, Number.isSafeInteger(saved?.[key]) ? saved[key] : 0]));
+ const lifetime = new AbortController();
  let pending = false;
  let timer;
  let lastAttempt = -Infinity;
 
  async function send() {
+  if (lifetime.signal.aborted) return;
   if (pending) return schedule();
   pending = true;
   lastAttempt = now();
   try {
    await request(endpoint, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
     headers: {Authorization: 'Bearer ' + settings.token, 'Content-Type': 'application/json'},
     body: JSON.stringify(status)
    });
@@ -31,7 +33,7 @@ export function onboardingReporter(settings, {
  }
 
  function schedule() {
-  if (timer) return;
+  if (timer || lifetime.signal.aborted) return;
   timer = setTimeout(() => {
    timer = undefined;
    void send();
@@ -41,6 +43,7 @@ export function onboardingReporter(settings, {
 
  return {
   mark(key) {
+   if (lifetime.signal.aborted) return;
    const first = !status[key];
    const current = now();
    if (!first && (key === 'test' || status[key] >= current - 60)) return;
@@ -54,6 +57,10 @@ export function onboardingReporter(settings, {
    }
    schedule();
   },
-  schedule
+  schedule,
+  stop() {
+   lifetime.abort();
+   clearTimeout(timer);
+  }
  };
 }
