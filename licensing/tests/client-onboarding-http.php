@@ -212,7 +212,21 @@ function checkClientOnboardingHttp(PDO $db): void {
   $message = is_file($mail) ? file_get_contents($mail) : '';
   check(preg_match('/Code: ([a-f0-9]{64})/', $message, $code) === 1,'HTTP captures verification email locally');
   [, $verification] = $request('/verify-email');
-  check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$code[1]])[0] === 303, 'HTTP verification code accepted');
+  check(str_contains($verification,'Запросить новый код'), 'HTTP verification offers a new code');
+  [$invalidStatus,$invalid] = $request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>'invalid']);
+  check($invalidStatus === 200 && str_contains($invalid,'Код недействителен или истёк') && !str_contains($invalid,'пароль не соответствует'),
+   'HTTP verification error refers only to the code');
+  [, $resend] = $request('/resend-verification');
+  check(str_contains($resend,'Ввести код из письма'), 'HTTP resend links back to verification');
+  check($request('/resend-verification', ['csrf'=>$csrf($resend), 'email'=>$clientEmail])[0] === 200, 'HTTP new code requested');
+  check(preg_match('/Code: ([a-f0-9]{64})/', file_get_contents($mail), $latest) === 1 && $code[1] !== $latest[1],
+   'HTTP resend issues a new verification code');
+  check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$code[1]])[0] === 200, 'HTTP previous code is rejected');
+  check($request('/account/start?package=windows')[0] === 403, 'HTTP invalid code leaves the account unverified');
+  $pasted = "  CODE: ".strtoupper(substr($latest[1],0,32))."\r\n ".substr($latest[1],32)."  ";
+  check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$pasted])[0] === 303,
+   'HTTP verification accepts a pasted label, capitals, and wrapped code');
+  check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$latest[1]])[0] === 200, 'HTTP verification code cannot be reused');
   check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
   [$status] = $request('/owner');
   check($status === 403, 'HTTP client has no owner access');
