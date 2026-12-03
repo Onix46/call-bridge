@@ -12,7 +12,7 @@ test('local gateway: fanout, isolation, Excel, deduplication, live revoke',async
  const clients=[];let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
  t.after(async()=>{for(const s of clients)s.terminate();if(child.exitCode===null){const ended=once(child,'exit');child.kill();await ended;}await rm(dir,{recursive:true,force:true});});
  await until(()=>output.includes('127.0.0.1:8766/#'));const secret=output.match(/8766\/#([a-f0-9]{64})/)[1];
- async function connect(w){const s=new WebSocket('ws://127.0.0.1:8765/ws');clients.push(s);const events=[];s.on('message',d=>events.push(JSON.parse(d)));await once(s,'open');s.send(w.token);await until(()=>events.some(e=>e.type==='ready'));return {s,events};}
+ async function connect(w){const s=new WebSocket('ws://127.0.0.1:8765/ws');clients.push(s);const events=[];s.on('message',d=>{const message=JSON.parse(d);if(message.type!=='chat-history')events.push(message);});await once(s,'open');s.send(w.token);await until(()=>events.some(e=>e.type==='ready'));return {s,events};}
  const a=await connect(w1),b=await connect(w2),c=await connect(w3);
  assert.deepEqual(a.events[0].fields.map(field=>field.label),['name','company','note','manager']);
  const event={id:'event1',phone:'+79000000000',time:Date.now()};
