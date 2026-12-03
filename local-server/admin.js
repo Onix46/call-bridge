@@ -32,11 +32,13 @@ function button(text, fn) {
  element.onclick = () => run(fn);
  return element;
 }
-async function change(action) {
+async function change(action, { refresh = true } = {}) {
  config = await api('/change', action);
  renderDevices();
- msg('Сохранено');
- await refreshSetup();
+ if (refresh) {
+  msg('Сохранено');
+  await refreshSetup();
+ }
 }
 function renderDevices() {
  for (const kind of ['phones', 'workstations']) {
@@ -83,10 +85,18 @@ function renderDevices() {
 }
 function renderRoutes() {
  const matrix = $('matrix');
- const hasDevices = Boolean(config.phones.length && config.workstations.length);
- $('all').disabled = $('save').disabled = !hasDevices;
- if (!hasDevices) {
-  matrix.replaceChildren(node('p', 'Добавьте телефон и рабочее место, чтобы настроить маршрут.'));
+ const [phone] = config.phones;
+ const [workstation] = config.workstations;
+ const hasDevices = Boolean(phone && workstation);
+ const simple = hasDevices && config.phones.length === 1 && config.workstations.length === 1 &&
+  phone.enabled !== false && workstation.enabled !== false && !config.routes.length;
+ $('routePrerequisites').hidden = hasDevices;
+ $('quickRoute').hidden = !simple;
+ $('routeMatrix').hidden = !hasDevices || simple;
+ if (simple) $('quickRouteSummary').textContent = 'Звонки с «' + phone.name + '» будут поступать на «' + workstation.name + '».';
+ $('routeStatus').hidden = true;
+ if (!hasDevices || simple) {
+  matrix.replaceChildren();
   return;
  }
  const table = node('table');
@@ -133,9 +143,30 @@ function addDevice(formId, inputId, kind) {
 addDevice('phoneForm', 'phoneName', 'phones');
 addDevice('seatForm', 'seatName', 'workstations');
 bind('all', () => document.querySelectorAll('#matrix input').forEach(input => { input.checked = true; }));
-bind('save', () => change({op:'routes', routes:[...document.querySelectorAll('#matrix input:checked')].map(input => ({
+function routeFeedback(text) {
+ const status = $('routeStatus');
+ status.textContent = text;
+ status.hidden = false;
+}
+async function saveRoutes(id, action) {
+ const control = $(id);
+ control.disabled = true;
+ try {
+  await change(action, { refresh:false });
+  const count = config.routes.length;
+  routeFeedback(count === 1 ? 'Маршрут сохранён.' : count ? 'Сохранено маршрутов: ' + count + '.' : 'Маршруты очищены.');
+  await refreshReadiness().catch(() => {});
+  if (!$('routeNext').hidden) $('routeNext').focus();
+ } finally {
+  control.disabled = false;
+ }
+}
+bind('saveFirstRoute', () => saveRoutes('saveFirstRoute', {
+ op:'first-route', phone:config.phones[0].id, workstation:config.workstations[0].id
+}), routeFeedback);
+bind('save', () => saveRoutes('save', {op:'routes', routes:[...document.querySelectorAll('#matrix input:checked')].map(input => ({
  phone:input.dataset.phone, workstation:input.dataset.workstation
-}))}));
+}))}), routeFeedback);
 
 function fillAddresses(select, addresses) {
  const selected = select.value;
@@ -149,25 +180,68 @@ function renderExcel(excel) {
 function updateHealthLink() {
  $('healthLink').href = $('networkAddress').value + '/health';
 }
-async function refreshSetup() {
- setup = await api('/setup-status');
- const ready = Boolean(setup.addresses.length);
+let readinessKey;
+function renderReadiness(state) {
+ const ready = state.addresses.length > 0;
  const steps = [
-  ['Лицензия', setup.activated ? 'Установка активирована' : 'Войдите в аккаунт или введите код активации', setup.activated],
-  ['Защищённая сеть', ready ? 'Проверьте HTTPS на каждом устройстве' : setup.tls.reason || 'Сетевой адрес отсутствует в сертификате', ready],
-  ['Телефоны', 'Настроено: ' + setup.phones, setup.phones > 0],
-  ['Рабочие места', 'В сети: ' + setup.connectedSeats + ' из ' + setup.seats, setup.connectedSeats > 0],
-  ['Маршруты', 'Настроено: ' + setup.routes, setup.routes > 0],
-  ['Excel', setup.excel.loaded ? 'Уникальных номеров: ' + setup.excel.count : 'Базу можно добавить позже', setup.excel.loaded]
+  ['license', 'Лицензия', state.activated ? 'Установка активирована' : 'Войдите в аккаунт или введите код активации',
+   state.activated, 'Открыть лицензию'],
+  ['network', 'Защищённая сеть', ready ? 'Шлюз доступен по HTTPS' : state.tls.reason || 'Сетевой адрес отсутствует в сертификате',
+   ready, 'Настроить сеть'],
+  ['workstationSettings', 'Рабочие места', state.seats ? 'В сети: ' + state.connectedSeats + ' из ' + state.seats : 'Создайте рабочее место для виджета',
+   state.connectedSeats > 0, state.seats ? 'Подключить виджет' : 'Создать рабочее место'],
+  ['phoneSettings', 'Телефоны', state.phones ? 'На связи: ' + state.connectedPhones + ' из ' + state.phones : 'Добавьте Android-телефон',
+   state.connectedPhones > 0, state.phones ? 'Подключить телефон по QR' : 'Добавить телефон'],
+  ['routes', 'Маршруты', state.routes ? 'Сохранено маршрутов: ' + state.routes : 'Укажите, куда должны поступать звонки',
+   state.routeReady, state.routes ? 'Проверить настройки маршрута' : 'Настроить маршрут'],
+  ['excel', 'Excel', state.excel.loaded ? 'Уникальных номеров: ' + state.excel.count : 'Базу можно добавить позже',
+   state.excel.loaded]
  ];
- $('setupSteps').replaceChildren(...steps.map(([name, detail, ok]) => {
+ const next = steps.find(([id, , , done]) => !done && id !== 'excel');
+ const key = JSON.stringify([steps, state.testConfirmed]);
+ $('onboardingTest').disabled = !state.routeReady;
+ $('routeNext').hidden = !state.routeReady;
+ if (key === readinessKey) return;
+ readinessKey = key;
+ const focused = document.activeElement?.getAttribute('href');
+ const stepsRoot = $('setupSteps');
+ const restoreFocus = stepsRoot.contains(document.activeElement);
+ stepsRoot.replaceChildren(...steps.map(([id, name, detail, done]) => {
   const row = node('li');
-  const icon = node('span', ok ? '✓' : '○');
-  icon.className = ok ? 'done' : '';
+  const link = node('a');
+  link.href = '#' + id;
+  link.className = 'step-link';
+  if (next?.[0] === id) link.setAttribute('aria-current', 'step');
+  const icon = node('span', done ? '✓' : '○');
+  icon.className = done ? 'done' : '';
+  const arrow = node('span', '→');
   icon.setAttribute('aria-hidden', 'true');
-  row.append(icon, node('strong', name), node('small', detail));
+  arrow.setAttribute('aria-hidden', 'true');
+  link.append(icon, node('strong', name), arrow, node('small', detail));
+  row.append(link);
   return row;
  }));
+ if (restoreFocus) [...stepsRoot.querySelectorAll('a')].find(link => link.getAttribute('href') === focused)?.focus({preventScroll:true});
+ const completed = !next && state.testConfirmed;
+ $('nextTitle').textContent = completed ? 'Настройка завершена' : 'Следующий шаг';
+ $('nextHint').textContent = next?.[2] ?? (completed ? 'Виджет подтвердил получение тестового звонка.' : 'Убедитесь, что звонок по маршруту появляется в виджете.');
+ const action = $('nextAction');
+ action.hidden = completed;
+ action.href = '#' + (next?.[0] ?? 'testCallStep');
+ action.textContent = next?.[4] ?? 'Проверить доставку звонка';
+ $('nextStep').hidden = false;
+}
+
+let setupRequest = 0;
+async function refreshReadiness() {
+ const requestId = ++setupRequest;
+ const state = await api('/setup-status');
+ if (requestId === setupRequest) renderReadiness(state);
+ return state;
+}
+async function refreshSetup() {
+ setup = await refreshReadiness();
+ const ready = Boolean(setup.addresses.length);
  $('setupAddress').textContent = ready ? 'Шлюз доступен по адресу, указанному в сертификате.' :
   'Откройте «Мастер настройки сети» в меню Пуск, затем перезапустите Call Bridge.';
  $('networkReady').hidden = !ready;
@@ -420,6 +494,9 @@ run(async () => {
  config = state;
  renderDevices();
  await Promise.all([refreshSetup(), refreshLicense()]);
+ setInterval(() => {
+  if (!document.hidden) void refreshReadiness().catch(() => {});
+ }, 5000);
 }, text => {
  if (text !== 'Нет доступа') return msg(text);
  msg('Нет доступа. В Windows выберите «Открыть локальную панель» в меню значка Call Bridge рядом с часами. Если шлюз запущен из терминала, откройте ссылку, которую он показал при запуске.');
@@ -427,5 +504,5 @@ run(async () => {
 
 bind('onboardingTest', async () => {
  await api('/onboarding-test-call');
- $('testCallStatus').textContent = 'Звонок отправлен по маршруту. Подтверждение появится в кабинете после получения в виджете.';
+ $('testCallStatus').textContent = 'Звонок отправлен по маршруту. Проверьте карточку в виджете.';
 }, error => { $('testCallStatus').textContent = error; });
