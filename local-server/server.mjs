@@ -24,7 +24,12 @@ const clients = clientDirectory();
 try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
 const sockets=new WebSocketServer({noServer:true,maxPayload:8192});
-const chat=localChatStore();
+function chatPath(settings){
+ const id=settings?.installation;
+ if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return 'chat-data/unactivated/messages.json';
+ return 'chat-data/'+id+'/messages.json';
+}
+let chat=localChatStore(chatPath(storedLicense));
 await chat.load();
 const seen=new Map();
 const phonePresence=new Map();
@@ -174,6 +179,7 @@ let deviceFlow=null;
 
 function signOut() {
  clearActivation();
+ chat=localChatStore(chatPath(null));
  onboarding?.stop();
  licensing=null;
  onboarding=null;
@@ -187,6 +193,7 @@ function signOut() {
 function installLicense(settings){
  const next=createLicenseClient(settings);
  saveActivation(settings);
+ chat=localChatStore(chatPath(settings));
  licensing=next;
  onboarding=onboardingReporter(settings);
  deviceFlow=null;
