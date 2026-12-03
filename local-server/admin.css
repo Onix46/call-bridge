@@ -28,10 +28,21 @@ main > section { margin-bottom: 14px; }
 .section-title { justify-content: space-between; margin-bottom: 12px; }
 .section-title h2 { margin: 0; }
 .steps { list-style: none; padding: 0; margin: 0; }
-.steps li { display: grid; grid-template-columns: 1.3rem 1fr; gap: 2px 6px; padding: 6px 0; }
 .steps li + li { border-top: 1px solid var(--line); }
-.steps strong { color: #172433; }
-.steps small { grid-column: 2; font-size: .84rem; }
+.step-link { display: grid; grid-template-columns: 1.3rem 1fr auto; gap: 2px 6px; padding: 8px; border-radius: 6px; text-decoration: none; }
+.step-link:hover, .step-link[aria-current="step"] { background: #eef4ff; }
+.step-link strong { text-decoration: underline; }
+.step-link small { grid-column: 2 / -1; color: var(--muted); font-size: .84rem; }
+.next-step { padding: 12px; margin-bottom: 10px; background: #eef4ff; border-radius: 8px; }
+.next-step p { margin: 4px 0 8px; }
+.action-link { display: inline-block; padding: 6px 10px; border-radius: 7px; background: var(--blue); color: white; text-decoration: none; }
+.action-link:hover { background: #17438e; }
+section[id], #testCallStep { scroll-margin-top: 56px; }
+section:target, #testCallStep:target { outline: 2px solid #4d83dd; outline-offset: 3px; }
+#testCallStep { margin-top: 12px; padding: 8px; border-radius: 8px; }
+#testCallStep h3 { margin: 0 0 8px; font-size: 1rem; }
+#testCallStatus, #routeStatus { margin: 10px 0 0; }
+#testCallStatus:empty { display: none; }
 .steps .done { color: #146343; font-weight: 700; }
 button, input, select, textarea { font: inherit; max-width: 100%; }
 button, input, select, textarea { border: 1px solid #aebccd; border-radius: 7px; background: white; color: inherit; padding: 6px 10px; }
