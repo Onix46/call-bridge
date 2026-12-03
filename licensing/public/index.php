@@ -29,6 +29,20 @@ if($path==='/v1/widget-version'){
  fclose($file);
  reply(200,['version'=>$package['version']]);
 }
+if($path==='/v1/installation/account'){
+ if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');reply(405,[]);}
+ $token=bearerToken();
+ try {
+  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  $query=$db->prepare('SELECT a.email FROM installations i JOIN accounts a ON a.id=i.account_id WHERE i.token_hash=?');
+  $query->execute([hash('sha256',$token)]);
+  $email=$query->fetchColumn();
+  if(!is_string($email))reply(403,[]);
+  reply(200,['email'=>$email]);
+ } catch(Throwable $e) {
+  reply(503,['error'=>'Service unavailable']);
+ }
+}
 if($_SERVER['REQUEST_METHOD']!=='POST' || !in_array($path,['/v1/lease','/v1/activate','/v1/device/start','/v1/device/poll','/v1/onboarding'],true))reply(404,[]);
 $raw=file_get_contents('php://input',false,null,0,2049);
 if($raw===false||strlen($raw)>2048)reply(413,[]);

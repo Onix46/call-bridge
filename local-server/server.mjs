@@ -150,7 +150,12 @@ startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of soc
  trustCertificate,
  testCall,
  onboardingTest:()=>broadcast(testEvent(),setupRoute(),true),
- status:()=>{let loginUrl=null;try{loginUrl=accountUrl(loadAuthority());}catch{}return {configured:!!loginUrl,activated:!!licensing,development,loginUrl};},
+ status:async()=>{
+  let loginUrl=null;
+  try{loginUrl=accountUrl(loadAuthority());}catch{}
+  const accountEmail = licensing ? await licensing.accountEmail() : null;
+  return {configured:!!loginUrl,activated:!!licensing,development,loginUrl,accountEmail};
+ },
  deviceStart:async()=>{if(licensing)throw Error('Установка уже активирована');const flow=deviceActivation(loadAuthority());const result=await flow.start();deviceFlow=flow;return result;},
  devicePoll:async()=>{if(licensing)return {activated:true};if(!deviceFlow)throw Error('Начните вход заново');const settings=await deviceFlow.poll();return settings?installLicense(settings):{activated:false};},
  deviceCancel:()=>{deviceFlow=null;return {cancelled:true};},

@@ -60,7 +60,7 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license,publish
  return count?send(200,{count}):send(409,{error:'Нет рабочих мест в сети. Сначала подключите виджет.'});
  }
  if(req.url==='/setup-status')return send(200,license.setup());
- if(req.url==='/license-status')return send(200,license.status());
+ if(req.url==='/license-status')return send(200,await license.status());
  if(['/device-start','/device-poll','/device-cancel'].includes(req.url)){
  if(activating)return send(409,{error:'Активация уже выполняется'});
  activating=true;try{return send(200,await (req.url==='/device-start'?license.deviceStart():req.url==='/device-poll'?license.devicePoll():license.deviceCancel()));}finally{activating=false;}
