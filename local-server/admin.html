@@ -19,11 +19,19 @@
     <div class="grid">
       <section>
         <div class="section-title"><h2>Готовность шлюза</h2><button id="refreshSetup">Обновить</button></div>
-        <ul id="setupSteps" class="steps"></ul>
-        <p><button id="onboardingTest">Проверить маршрут и отправить звонок</button> <button id="testCall">Проверить только виджет</button></p>
-        <p id="testCallStatus" role="status">Проверьте доставку в подключённый виджет.</p>
+        <div id="nextStep" class="next-step" hidden>
+          <strong id="nextTitle"></strong>
+          <p id="nextHint"></p>
+          <a id="nextAction" class="action-link"></a>
+        </div>
+        <ol id="setupSteps" class="steps"></ol>
+        <div id="testCallStep" tabindex="-1">
+          <h3>Проверка доставки</h3>
+          <div class="actions"><button id="onboardingTest" class="primary" disabled>Отправить тестовый звонок</button> <button id="testCall">Проверить только виджет</button></div>
+          <p id="testCallStatus" role="status"></p>
+        </div>
       </section>
-      <section>
+      <section id="license" tabindex="-1">
         <h2>Лицензия</h2>
         <p id="licenseStatus"></p>
         <p id="licenseAccount" hidden></p>
@@ -48,7 +56,7 @@
       </section>
     </div>
 
-    <section id="network">
+    <section id="network" tabindex="-1">
       <h2>Защищённая локальная сеть</h2>
       <p id="setupAddress">Проверяем сетевой адрес…</p>
       <div id="networkReady" hidden>
@@ -76,7 +84,7 @@
     </section>
 
     <div class="grid" id="devices">
-      <section>
+      <section id="phoneSettings" tabindex="-1">
         <h2>Телефоны</h2>
         <form id="phoneForm" class="add-device">
           <label for="phoneName">Название телефона</label>
@@ -84,7 +92,7 @@
         </form>
         <div id="phones"></div>
       </section>
-      <section>
+      <section id="workstationSettings" tabindex="-1">
         <h2>Рабочие места</h2>
         <form id="seatForm" class="add-device">
           <label for="seatName">Название рабочего места</label>
@@ -94,14 +102,23 @@
       </section>
     </div>
 
-    <section id="routes">
+    <section id="routes" tabindex="-1">
       <h2>Распределение звонков</h2>
-      <p>Отметьте рабочие места, которые должны получать звонки с каждого телефона.</p>
-      <div id="matrix" class="matrix"></div>
-      <div class="actions"><button id="all" disabled>Выбрать все</button><button id="save" class="primary" disabled>Сохранить маршруты</button></div>
+      <div id="quickRoute" hidden>
+        <p id="quickRouteSummary"></p>
+        <button id="saveFirstRoute" class="primary">Подключить и сохранить маршрут</button>
+      </div>
+      <p id="routePrerequisites" hidden>Сначала <a href="#phoneSettings">добавьте телефон</a> и <a href="#workstationSettings">создайте рабочее место</a>.</p>
+      <div id="routeMatrix" hidden>
+        <p>Отметьте, куда должны поступать звонки с каждого телефона, и нажмите «Сохранить маршруты».</p>
+        <div id="matrix" class="matrix"></div>
+        <div class="actions"><button id="all">Выбрать все</button><button id="save" class="primary">Сохранить маршруты</button></div>
+      </div>
+      <p id="routeStatus" role="status" hidden></p>
+      <a id="routeNext" href="#testCallStep" hidden>Перейти к проверке звонка</a>
     </section>
 
-    <section id="excel">
+    <section id="excel" tabindex="-1">
       <h2>Клиентская база Excel</h2>
       <p>Загрузите файл .xlsx до 8 МБ. На первом листе разместите заголовки в первой строке. Назовите столбец для поиска «Телефон» или оставьте номера в столбце A. Для остальных столбцов используйте любые названия и порядок.</p>
       <p>После загрузки в виджете откройте «Настройки рабочего места» → «Окно входящего звонка». Там можно выбрать, какие поля показывать в компактном и расширенном окнах.</p>

@@ -58,6 +58,7 @@ export function onboardingReporter(settings, {
    schedule();
   },
   schedule,
+  testConfirmed: () => Boolean(status.test),
   stop() {
    lifetime.abort();
    clearTimeout(timer);
