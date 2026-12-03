@@ -203,8 +203,9 @@ function checkClientOnboardingHttp(PDO $db): void {
   [$status,,$location] = $request('/account/start?package=windows');
   check($status === 303 && $location === '/login', 'HTTP guest must sign in to download an installer');
   [, $registration] = $request('/register');
+  $clientEmail = bin2hex(random_bytes(8)).'@example.invalid';
   [$status,,$location] = $request('/register', [
-   'csrf'=>$csrf($registration), 'email'=>bin2hex(random_bytes(8)).'@example.invalid', 'password'=>'test-only-password-2030',
+   'csrf'=>$csrf($registration), 'email'=>$clientEmail, 'password'=>'test-only-password-2030',
   ]);
   check($status === 303 && $location === '/account', 'HTTP new client registers');
   check($request('/account/start?package=windows')[0] === 403, 'HTTP new client must verify email before downloading');
@@ -226,7 +227,28 @@ function checkClientOnboardingHttp(PDO $db): void {
   $device = json_decode($json, true, 8, JSON_THROW_ON_ERROR)['id'];
   $poll = ['id'=>$device, 'verifier'=>$verifier];
   check($request('/v1/device/poll', null, $poll)[0] === 202, 'HTTP sign-in waits for browser approval');
+  $otherEmail = account($db,true).'@example.invalid';
+  [, $otherLogin] = $request('/login');
+  check($request('/login',['csrf'=>$csrf($otherLogin),'email'=>$otherEmail,'password'=>'synthetic-test-password'])[0] === 303,
+   'HTTP browser has a different account signed in before device approval');
   [, $approval] = $request('/device?id='.$device);
+  check(str_contains($approval,$otherEmail) && str_contains($approval,'Войти в другой аккаунт'),
+   'HTTP device approval shows the signed-in account and offers an account switch');
+  $switch = ['id'=>$device,'op'=>'switch-account','csrf'=>$csrf($approval)];
+  check($request('/device',array_replace($switch,['csrf'=>'invalid']))[0] === 403,
+   'HTTP device account switch requires a valid CSRF token');
+  [$status,,$location] = $request('/device',$switch);
+  check($status === 303 && $location === '/login' && $request('/v1/device/poll',null,$poll)[0] === 202,
+   'HTTP account switch keeps the device request pending and returns to login');
+  [, $login] = $request('/login');
+  [$status,,$location] = $request('/login',[
+   'csrf'=>$csrf($login),'email'=>$clientEmail,'password'=>'test-only-password-2030',
+  ]);
+  check($status === 303 && $location === '/device?id='.$device,
+   'HTTP sign-in to the intended account returns to the same device request');
+  [, $approval] = $request($location);
+  check(str_contains($approval,$clientEmail) && !str_contains($approval,$otherEmail),
+   'HTTP approval shows the intended account after switching');
   [, $confirmed] = $request('/device', ['id'=>$device, 'csrf'=>$csrf($approval)]);
   check(str_contains($confirmed,'Подключение подтверждено'), 'HTTP client approves its installation');
   [$status,$json] = $request('/v1/device/poll', null, $poll);

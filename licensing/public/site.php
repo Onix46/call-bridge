@@ -43,10 +43,21 @@ if($path==='/device'){
  $id=requireAccount();
  if($method==='POST'){
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1>');}
+  if(($_POST['op']??null)==='switch-account'){
+   session_regenerate_id(true);
+   $_SESSION=['device_return'=>$request];
+   go('/login');
+  }
   try{(new DeviceActivation(db()))->approve($request,$id);page('Подключение','<h1>Подключение подтверждено</h1><p>Вернитесь в Call Bridge Server. Можно закрыть вкладку.</p>');}catch(Throwable $e){page('Ошибка','<h1>Не удалось подтвердить подключение</h1><p>Проверьте подписку, email и срок действия запроса.</p>');}
  }
  if($method!=='GET'){http_response_code(405);exit;}
- page('Подключение','<h1>Подключить Call Bridge Server?</h1><p>Подтверждайте только запрос, который вы сами начали в локальной программе. Сверьте последние 8 символов: <strong>'.h(substr($request,-8)).'</strong>.</p><form method="post" action="/device">'.csrf().'<input type="hidden" name="id" value="'.h($request).'"><button class="btn">Подтвердить подключение</button></form>');
+ try{
+  $account=db()->prepare('SELECT email FROM accounts WHERE id=?');
+  $account->execute([$id]);
+  $email=$account->fetchColumn();
+ }catch(PDOException $e){http_response_code(503);page('Ошибка','<h1>Не удалось проверить аккаунт</h1><p>Повторите попытку позже.</p>');}
+ if(!is_string($email)){unset($_SESSION['account']);$_SESSION['device_return']=$request;go('/login');}
+ page('Подключение','<h1>Подключить Call Bridge Server?</h1><p>Аккаунт для подключения: <strong>'.h($email).'</strong></p><p>Подтверждайте запрос, если вы начали его в локальной программе. Сверьте последние 8 символов: <strong>'.h(substr($request,-8)).'</strong>.</p><form method="post" action="/device">'.csrf().'<input type="hidden" name="id" value="'.h($request).'"><button class="btn">Подтвердить подключение</button> <button class="secondary-btn" name="op" value="switch-account">Войти в другой аккаунт</button></form>');
 }
 if($path==='/account/start'){require __DIR__.'/../src/client-pilot-page.php';exit;}
 if($path==='/account/downloads'){require __DIR__.'/../src/download-page.php';exit;}
