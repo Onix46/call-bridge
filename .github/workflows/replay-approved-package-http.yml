@@ -1,0 +1,53 @@
+name: Replay approved pilot downloads over HTTP
+on:
+  push:
+    branches: [test/approved-package-http-flow]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: callbridge_ci
+          MYSQL_USER: cb_test
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      CB_INTEGRATION_TEST: '1'
+      CB_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=callbridge_ci;charset=utf8mb4
+      CB_DB_USER: cb_test
+      CB_DB_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, sodium, zip
+          coverage: none
+      - name: Load isolated schema
+        env:
+          MYSQL_PWD: ci-only-password
+        run: mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
+      - name: Test owner upload and customer downloads with the approved originals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive_dir=$(mktemp -d)
+          trap 'rm -rf "$archive_dir"' EXIT
+          for kind in windows android widget; do
+            artifact_id=$(php -r 'require "licensing/src/PilotArtifacts.php"; echo PilotArtifacts::APPROVED[$argv[1]]["id"];' "$kind")
+            curl --fail --silent --show-error --location --max-time 90 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" --output "$archive_dir/$kind.zip"
+          done
+          CB_TEST_APPROVED_ARCHIVES_DIR="$archive_dir" php licensing/tests/mysql-integration.php

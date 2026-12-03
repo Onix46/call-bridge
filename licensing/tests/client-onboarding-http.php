@@ -64,6 +64,54 @@ function checkPilotDownloadsHttp(callable $request, string $directory): void {
  check($request($download)[0] === 404, 'HTTP refuses an installer from a different commit');
 }
 
+function importPilotArchivesHttp(PDO $db, callable $request, callable $csrf, string &$cookie, string $mfaKey, string $archives, string $directory): void {
+ require_once __DIR__.'/../src/OwnerMfa.php';
+ require_once __DIR__.'/../src/PilotPackages.php';
+ $owner = account($db,true);
+ $db->prepare('INSERT INTO owner_admins(account_id) VALUES(?)')->execute([$owner]);
+ $secret = random_bytes(20);
+ $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+ $db->prepare('INSERT INTO owner_mfa(account_id,secret_cipher) VALUES(?,?)')
+  ->execute([$owner,$nonce.sodium_crypto_secretbox($secret,$nonce,$mfaKey)]);
+ $downloadPage = '/account/downloads';
+ $customerCookie = $cookie;
+ $cookie = '';
+ try {
+  [, $login] = $request('/login');
+  [$status,,$location] = $request('/login',[
+   'csrf'=>$csrf($login),'email'=>$owner.'@example.invalid','password'=>'synthetic-test-password',
+  ]);
+  check($status === 303 && $location === '/account', 'HTTP owner signs in with a separate session');
+  [$status,,$location] = $request($downloadPage);
+  check($status === 303 && $location === '/owner', 'HTTP import requires MFA even for the owner');
+  [, $mfa] = $request('/owner');
+  [$status,,$location] = $request('/owner',[
+   'csrf'=>$csrf($mfa),'op'=>'owner_mfa','code'=>OwnerMfa::totp($secret,intdiv(time(),30)),
+  ]);
+  check($status === 303 && $location === '/owner', 'HTTP owner completes MFA before import');
+  [$status,$catalog] = $request($downloadPage);
+  check($status === 200 && !str_contains($catalog,'<button disabled>'), 'HTTP test owner can upload all original archives');
+  $token = $csrf($catalog);
+  foreach (['windows','android','widget'] as $kind) {
+   [$status,,$location] = $request($downloadPage,['csrf'=>$token,'kind'=>$kind],archive:$archives.'/'.$kind.'.zip');
+   check($status === 303 && $location === $downloadPage.'?imported=1', 'HTTP owner imports original '.$kind.' ZIP');
+  }
+ } finally {
+  $cookie = $customerCookie;
+ }
+ $packages = new PilotPackages($directory);
+ foreach (PilotPackages::TYPES as $kind=>[,, $filename]) {
+  $approved = $packages->getApproved($kind);
+  [$status,$body,,$headers] = $request('/account/start?package='.$kind);
+  check($approved && $status === 200 && hash('sha256',$body) === $approved['sha256']
+   && in_array('Content-Disposition: attachment; filename="'.$filename.'"',$headers,true),
+   'HTTP customer downloads imported '.$filename);
+ }
+ [$status,$body] = $request('/v1/widget-version');
+ check($status === 200 && json_decode($body,true,8,JSON_THROW_ON_ERROR) === ['version'=>PilotArtifacts::APPROVED['widget']['version']],
+  'HTTP public widget catalog reports the imported version');
+}
+
 function checkClientOnboardingHttp(PDO $db): void {
  $portProbe = stream_socket_server('tcp://127.0.0.1:0');
  $listen = stream_socket_get_name($portProbe, false);
@@ -77,14 +125,17 @@ function checkClientOnboardingHttp(PDO $db): void {
  file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/index.php', true).';');
  $server = null;
  $pipes = [];
+ $mfaKey = random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
  try {
   $server = proc_open([PHP_BINARY, '-d', 'session.save_path='.$directory, '-d',
-   'sendmail_path=/bin/cat > '.escapeshellarg($mail), '-S', $listen, $router],
+   'sendmail_path=/bin/cat > '.escapeshellarg($mail), '-d', 'upload_max_filesize=32M',
+   '-d', 'post_max_size=35M', '-S', $listen, $router],
    [0=>['file','/dev/null','r'],1=>['file',$directory.'/server.log','a'],2=>['file',$directory.'/server.log','a']],
    $pipes, $public, array_replace(getenv(), [
     'CB_OPEN_REGISTRATION'=>'1', 'CB_MAIL_ENABLED'=>'1', 'CB_MAIL_FROM'=>'pilot@example.invalid',
     'CB_PUBLIC_ORIGIN'=>'https://pilot.example.invalid', 'CB_DEVICE_ACTIVATION_ENABLED'=>'1',
     'CB_TRIAL_ENABLED'=>'1', 'CB_OWNER_ENABLED'=>'1', 'CB_PILOT_PACKAGES_DIR'=>$directory,
+    'CB_MFA_KEY'=>base64_encode($mfaKey),
    ]));
   if (!is_resource($server)) throw new RuntimeException('Could not launch the loopback test site');
   $ready = false;
@@ -96,12 +147,22 @@ function checkClientOnboardingHttp(PDO $db): void {
   if (!$ready) throw new RuntimeException('Loopback test site did not start');
 
   $cookie = '';
-  $request = static function(string $path, ?array $form=null, ?array $json=null, string $bearer='') use ($listen, &$cookie): array {
+  $request = static function(string $path, ?array $form=null, ?array $json=null, string $bearer='', ?string $archive=null) use ($listen, &$cookie): array {
    $headers = ['Connection: close'];
    $body = '';
    if ($cookie && $json === null) $headers[] = 'Cookie: '.$cookie;
    if ($bearer) $headers[] = 'Authorization: Bearer '.$bearer;
-   if ($form !== null) {
+   if ($archive !== null) {
+    $boundary = bin2hex(random_bytes(16));
+    $headers[] = 'Content-Type: multipart/form-data; boundary='.$boundary;
+    foreach ($form as $name=>$value) {
+     $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n";
+    }
+    $bytes = file_get_contents($archive);
+    if ($bytes === false) throw new RuntimeException('Cannot open original pilot archive');
+    $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"original.zip\"\r\n"
+     ."Content-Type: application/zip\r\n\r\n".$bytes."\r\n--$boundary--\r\n";
+   } elseif ($form !== null) {
     $headers[] = 'Content-Type: application/x-www-form-urlencoded';
     $body = http_build_query($form);
    }
@@ -112,7 +173,7 @@ function checkClientOnboardingHttp(PDO $db): void {
    $context = stream_context_create(['http'=>[
     'method'=>$form === null && $json === null ? 'GET' : 'POST',
     'header'=>implode("\r\n",$headers), 'content'=>$body, 'ignore_errors'=>true,
-    'follow_location'=>0, 'timeout'=>5,
+    'follow_location'=>0, 'timeout'=>$archive === null ? 5 : 30,
    ]]);
    $response = file_get_contents('http://'.$listen.$path, false, $context);
    if ($response === false) throw new RuntimeException('HTTP request failed: '.$path);
@@ -149,6 +210,8 @@ function checkClientOnboardingHttp(PDO $db): void {
   [$status] = $request('/owner');
   check($status === 403, 'HTTP client has no owner access');
   checkPilotDownloadsHttp($request,$directory);
+  $archives = getenv('CB_TEST_APPROVED_ARCHIVES_DIR');
+  if ($archives) importPilotArchivesHttp($db,$request,$csrf,$cookie,$mfaKey,$archives,$directory);
   check($next('Установите Call Bridge Server'), 'HTTP downloading the installer does not advance onboarding');
 
   $verifier = bin2hex(random_bytes(32));
