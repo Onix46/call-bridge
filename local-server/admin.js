@@ -238,6 +238,11 @@ async function refreshLicense() {
  } else link.removeAttribute('href');
  $('licenseStatus').textContent = state.activated ? 'Активирована' : state.development ? 'Режим разработки' :
   state.configured ? 'Требуется активация' : 'Адрес лицензирования ещё не настроен';
+ const account = $('licenseAccount');
+ account.hidden = !state.activated;
+ account.textContent = state.accountEmail
+  ? 'Аккаунт шлюза: ' + state.accountEmail
+  : 'Не удалось определить аккаунт шлюза. Проверьте связь с сайтом.';
  $('activateLicense').disabled = $('activationCode').disabled = state.activated || !state.configured;
 }
 bind('activateLicense', async () => {
