@@ -255,6 +255,15 @@ function checkClientOnboardingHttp(PDO $db): void {
   check($status === 200, 'HTTP gateway receives installation credentials');
   $credentials = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
   $token = $credentials['token'];
+  $installationAccount = '/v1/installation/account';
+  [$status,$identity] = $request($installationAccount,null,null,$token);
+  check($status === 200 && json_decode($identity,true,8,JSON_THROW_ON_ERROR) === ['email'=>$clientEmail],
+   'HTTP installation receives only its own account email');
+  check($request($installationAccount)[0] === 401 &&
+   $request($installationAccount,null,null,str_repeat('0',64))[0] === 403,
+   'HTTP installation email requires a valid installation token even in a signed-in browser');
+  check($request($installationAccount,null,[],$token)[0] === 405,
+   'HTTP installation email supports only GET');
   check($next('Установите Call Bridge Server'), 'HTTP approval alone leaves installation pending');
 
   $times = array_fill_keys(Onboarding::FIELDS,0);
