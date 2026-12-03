@@ -92,7 +92,29 @@ jobs:
           $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
           $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           $result = & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $settings -Action Status
-          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)$')) { throw 'Firewall profile diagnostic failed' }
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)$') -or -not ($result -match '^Public firewall enabled: (True|False|NotConfigured)$')) { throw 'Firewall profile diagnostic failed' }
+      - name: Check selection of local adapters
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-NetIPAddress {
+            [CmdletBinding()]
+            param($AddressFamily)
+            [pscustomobject]@{IPAddress='192.168.1.20'; AddressState='Preferred'; InterfaceIndex=1; InterfaceAlias='Private test'}
+            [pscustomobject]@{IPAddress='10.1.0.20'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+            [pscustomobject]@{IPAddress='203.0.113.1'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+            [pscustomobject]@{IPAddress='169.254.1.20'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+          }
+          function Get-NetConnectionProfile {
+            [CmdletBinding()]
+            param([int]$InterfaceIndex)
+            [pscustomobject]@{NetworkCategory=(@{1='Private';2='Public'}[$InterfaceIndex])}
+          }
+          $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
+          $result = @(& $settings -Action List)
+          if ($result.Count -ne 2 -or $result[0].IPAddress -ne '10.1.0.20' -or $result[0].Profile -ne 'Public' -or $result[0].InterfaceAlias -ne 'Public test' -or $result[1].Profile -ne 'Private') {
+            throw 'Call Bridge did not select the expected local addresses from both Windows profiles'
+          }
       - name: Build and verify the tray launcher
         shell: pwsh
         run: |
