@@ -179,7 +179,7 @@ async function refreshSetup() {
  renderExcel(setup.excel);
 }
 $('networkAddress').onchange = updateHealthLink;
-bind('refreshSetup', refreshSetup);
+bind('refreshSetup', () => Promise.all([refreshSetup(), refreshLicense()]));
 bind('testCall', async () => {
  const result = await api('/test-call');
  $('testCallStatus').textContent = 'Отправлено на рабочих мест: ' + result.count + '. Проверьте карточку в виджете.';
@@ -228,7 +228,9 @@ let deviceTimer;
 let deviceGeneration = 0;
 async function refreshLicense() {
  const state = await api('/license-status');
- $('deviceStart').disabled = state.activated || !state.configured || deviceBusy;
+ $('deviceStart').hidden = state.activated;
+ $('deviceStart').disabled = !state.configured || deviceBusy;
+ $('licenseLogout').hidden = !state.activated;
  const link = $('accountLink');
  link.hidden = !state.loginUrl;
  if (state.loginUrl) {
@@ -245,6 +247,19 @@ async function refreshLicense() {
   : 'Не удалось определить аккаунт шлюза. Проверьте связь с сайтом.';
  $('activateLicense').disabled = $('activationCode').disabled = state.activated || !state.configured;
 }
+bind('licenseLogout', async () => {
+ if (!confirm('Выйти из аккаунта на этом шлюзе? Доставка звонков в виджет приостановится до следующего входа. Телефоны, рабочие места и маршруты сохранятся.')) return;
+ const button = $('licenseLogout');
+ button.disabled = true;
+ try {
+  await api('/license-logout');
+  $('activationCode').value = '';
+  msg('Вы вышли из аккаунта шлюза. Нажмите «Войти в аккаунт». Если сайт откроется под прежним email, выберите «Войти в другой аккаунт».');
+  await Promise.all([refreshLicense(), refreshSetup()]);
+ } finally {
+  button.disabled = false;
+ }
+});
 bind('activateLicense', async () => {
  $('activateLicense').disabled = true;
  try {
