@@ -16,13 +16,27 @@ if($method==='POST'){
    $notice='Если аккаунт существует и отправка доступна, письмо будет отправлено.';
   }else{
    $code=is_string($_POST['code']??null)?$_POST['code']:'';$pass=is_string($_POST['password']??null)?$_POST['password']:null;
+   if($purpose==='verify'){
+    // A mail client can copy the label, wrap the code, or add surrounding space.
+    $code=strlen($code)<=512?(preg_replace('/\A[\s\p{Z}]*(?:Code|Код)[\s\p{Z}]*:/iu','',$code)??''):'';
+    $code=strtolower(preg_replace('/[\s\p{Z}]+/u','',$code)??'');
+   }elseif($pass===null||strlen($pass)<12||strlen($pass)>72){
+    throw new DomainException('Введите новый пароль длиной от 12 до 72 байт.');
+   }
    $accepted=$security->consume($code,$purpose,$pass);
    if($accepted&&$purpose==='verify'&&is_string($_SESSION['account']??null))go('/account');
-   $notice=$accepted?'Готово. Теперь можно войти в аккаунт.':'Код недействителен или истёк, либо пароль не соответствует требованиям.';
+   $notice=$accepted?'Готово. Теперь можно войти в аккаунт.':'Код недействителен или истёк. Используйте код из последнего письма или запросите новый.';
   }
  }catch(DomainException $e){$notice=$e->getMessage();}catch(Throwable $e){$notice='Операция временно недоступна.';}
 }elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
 $request=in_array($path,['/forgot-password','/resend-verification'],true);
 $title=match($path){'/forgot-password'=>'Восстановление пароля','/resend-verification'=>'Подтверждение email','/verify-email'=>'Подтверждение email',default=>'Новый пароль'};
-$fields=$request?'<label>Email<input type="email" name="email" required maxlength="254"></label>':'<label>Код из письма<input name="code" required maxlength="64" autocomplete="off"></label>'.($purpose==='reset'?'<label>Новый пароль<input name="password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required></label>':'');
-page($title,'<section class="auth"><h1>'.h($title).'</h1><p>'.h($notice).'</p><form method="post" action="'.h($path).'">'.csrf().$fields.'<button>Продолжить</button></form><p><a href="/login">Вход</a></p></section>');
+$fields=$request?'<label>Email<input type="email" name="email" required maxlength="254" autocomplete="email"></label>':'<label>Код из последнего письма<input name="code" required autocomplete="off" spellcheck="false" autocapitalize="off"'.($purpose==='reset'?' maxlength="64"':'').'></label>'.($purpose==='reset'?'<label>Новый пароль<input name="password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required></label>':'');
+[$link,$label]=match($path){
+ '/verify-email'=>['/resend-verification','Запросить новый код'],
+ '/resend-verification'=>['/verify-email','Ввести код из письма'],
+ '/reset-password'=>['/forgot-password','Запросить новый код'],
+ default=>['/reset-password','Ввести код из письма']
+};
+$action=match($path){'/verify-email'=>'Подтвердить email','/reset-password'=>'Сохранить новый пароль',default=>'Отправить письмо'};
+page($title,'<section class="auth"><h1>'.h($title).'</h1>'.($notice!==''?'<p role="status">'.h($notice).'</p>':'').'<form method="post" action="'.h($path).'">'.csrf().$fields.'<button class="btn">'.h($action).'</button></form><p><a href="'.h($link).'">'.h($label).'</a></p><p><a href="/login">Вход</a></p></section>');
