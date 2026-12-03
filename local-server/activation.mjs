@@ -22,4 +22,11 @@ export function saveActivation(settings,path='license-config.json'){
  finally{try{unlinkSync(temp);}catch{}}
 }
 
+export function clearActivation(path='license-config.json'){
+ try{unlinkSync(path);}
+ catch(error){
+  if(error.code!=='ENOENT')throw Error('Не удалось удалить локальные данные входа. Вход в шлюзе сохранён.');
+ }
+}
+
 export function accountUrl(authority){const u=new URL(authority.endpoint);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||u.pathname!=='/v1/lease')throw Error('Некорректный адрес сервиса лицензий');return new URL('/account',u.origin).href;}
