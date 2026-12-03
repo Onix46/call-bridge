@@ -10,6 +10,7 @@ import {clientDirectory} from './clients.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
+import {localChatStore,validateChatMessage} from './chat.mjs';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,validate} from './routing.mjs';
 import {onboardingReporter} from './onboarding.mjs';
@@ -22,11 +23,33 @@ const canDeliver=id=>licensing?licensing.valid(id):development;
 const clients = clientDirectory();
 try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
-const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
+const sockets=new WebSocketServer({noServer:true,maxPayload:8192});
+const chat=localChatStore();
+await chat.load();
 const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
 
+function enabledSeats(){return config.workstations.filter(w=>w.enabled!==false);}
+function chatPeers(){return enabledSeats().map(({id,name})=>({id,name:name||id}));}
+function sendChat(client,payload){
+ if(client.readyState===WebSocket.OPEN && client.workstation && canDeliver(client.workstation))
+  client.send(JSON.stringify(payload));
+}
+async function chatHistory(client){
+ const messages=await chat.history(client.workstation,undefined,config.workstations);
+ sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation});
+}
+async function chatMessage(client,raw){
+ let data;try{data=JSON.parse(raw);}catch{return;}
+ if(data?.type!=='chat-send')return;
+ const message=validateChatMessage(data,client.workstation,config.workstations);
+ if(!message || !canDeliver(client.workstation)){sendChat(client,{type:'chat-error',error:'Недопустимый получатель или сообщение'});return;}
+ try{await chat.append(message);}catch{sendChat(client,{type:'chat-error',error:'Не удалось сохранить сообщение'});return;}
+ for(const target of sockets.clients){
+  if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
+ }
+}
 function recentlySeenPhones() {
  const cutoff=Date.now()-45*60*1000;
  return config.phones.filter(phone=>phone.enabled!==false&&(phonePresence.get(phone.token)??0)>cutoff);
@@ -122,6 +145,7 @@ server.on('upgrade',(req,socket,head)=>{
  c.on('message',async raw=>{
  if(c.workstation){
   const message=raw.toString();
+  if(message.startsWith('{')){await chatMessage(c,message);return;}
   if(message==='ping'){c.send(JSON.stringify({type:'pong'}));return;}
   const ack=testAcks.get(c);
   if(ack&&ack.expires>Date.now()&&message==='received:'+ack.id&&canDeliver(c.workstation)){
@@ -132,6 +156,7 @@ server.on('upgrade',(req,socket,head)=>{
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
  c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clients.fields()}));
+ await chatHistory(c);
  onboarding?.mark('widget');reportRoute();
  });
  });
