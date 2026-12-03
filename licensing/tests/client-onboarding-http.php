@@ -10,14 +10,18 @@ require_once __DIR__.'/../src/PilotArtifacts.php';
 function checkPilotDownloadsHttp(callable $request, string $directory): void {
  $download = '/account/start?package=windows';
  [, $catalog] = $request('/account/start');
- check(!str_contains($catalog,'href="'.$download.'"') && $request($download)[0] === 404,
-  'HTTP absent package has no link and returns 404');
+ [, $wizard] = $request('/account/onboarding');
+ check(!str_contains($catalog,'href="'.$download.'"') && !str_contains($wizard,'href="'.$download.'"')
+  && str_contains($wizard,'Файл для скачивания пока недоступен.') && $request($download)[0] === 404,
+  'HTTP absent package has no link in the catalog or wizard and returns 404');
  check($request('/account/downloads')[0] === 403, 'HTTP regular client cannot open owner package import');
 
  // Windows packages have an archive digest and a separate digest for the extracted file.
  $payload = "test-only\0installer";
  $digest = hash('sha256',$payload);
  $installer = $directory.'/'.$digest.'-CallBridge-Setup.exe';
+ $androidPayload = "test-only\0android";
+ $androidDigest = hash('sha256',$androidPayload);
  $manifestPath = $directory.'/manifest.json';
  $manifest = [];
  foreach (['windows','widget'] as $kind) {
@@ -26,16 +30,30 @@ function checkPilotDownloadsHttp(callable $request, string $directory): void {
    'version'=>$release['version'],'commit'=>$release['commit'],'sha256'=>$digest,'bytes'=>strlen($payload),
   ];
  }
+ $release = PilotArtifacts::APPROVED['android'];
+ $manifest['android'] = [
+  'version'=>$release['version'],'commit'=>$release['commit'],'sha256'=>$androidDigest,'bytes'=>strlen($androidPayload),
+ ];
  file_put_contents($installer,$payload);
+ file_put_contents($directory.'/'.$androidDigest.'-CallBridge-Android.apk',$androidPayload);
  file_put_contents($directory.'/'.$digest.'-CallBridge-Widget.zip',$payload);
  file_put_contents($manifestPath,json_encode($manifest,JSON_THROW_ON_ERROR));
  check($request('/v1/widget-version')[0] === 404, 'HTTP widget catalog rejects an unapproved digest');
 
  [, $catalog] = $request('/account/start');
+ [, $wizard] = $request('/account/onboarding');
  [$status,$body,,$headers] = $request($download);
- check(str_contains($catalog,'href="'.$download.'"') && $status === 200 && $body === $payload
+ $windowsLink = 'href="'.$download.'">Скачать установщик Windows (.exe)</a>';
+ check(str_contains($catalog,$windowsLink) && str_contains($wizard,$windowsLink) && $status === 200 && $body === $payload
   && in_array('Content-Disposition: attachment; filename="CallBridge-Setup.exe"',$headers,true),
-  'HTTP client receives the verified installer bytes as an attachment');
+  'HTTP catalog and wizard link straight to the verified Windows EXE');
+
+ $android = '/account/start?package=android';
+ [$status,$body,,$headers] = $request($android);
+ check(str_contains($catalog,'href="'.$android.'">Скачать приложение Android (.apk)</a>')
+  && $status === 200 && $body === $androidPayload
+  && in_array('Content-Disposition: attachment; filename="CallBridge-Android.apk"',$headers,true),
+  'HTTP catalog links straight to the verified Android APK');
 
  file_put_contents($installer,str_repeat('x',strlen($payload)));
  check($request($download)[0] === 503, 'HTTP refuses a same-size installer with corrupted bytes');
