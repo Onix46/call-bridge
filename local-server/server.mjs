@@ -11,6 +11,8 @@ import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from '
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
 import {localChatStore,validateChatMessage} from './chat.mjs';
+import {localFileStore,MAX_FILE_BYTES,safeFileName} from './chat-files.mjs';
+import {dirname,join} from 'node:path';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,validate} from './routing.mjs';
 import {onboardingReporter} from './onboarding.mjs';
@@ -30,6 +32,7 @@ function chatPath(settings){
  return 'chat-data/'+id+'/messages.json';
 }
 let chat=localChatStore(chatPath(storedLicense));
+let files=localFileStore(join(dirname(chatPath(storedLicense)),'files'));
 await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
 const seen=new Map();
 const phonePresence=new Map();
@@ -116,6 +119,41 @@ function testCall(){
 const pairing=pairingStore();
 const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
+ if(req.url==='/chat-files'||/^\/chat-files\/[a-f0-9-]{36}$/.test(req.url)){
+  if(!req.socket.encrypted&&!development)return reply(403,{});
+  const token=req.headers.authorization?.replace(/^Bearer /,'');
+  const seat=authenticate(config.workstations,token);
+  if(!seat||!canDeliver(seat.id))return reply(403,{});
+  const store=files,history=chat;
+  const stillAllowed=()=>store===files&&authenticate(config.workstations,token)?.id===seat.id&&canDeliver(seat.id);
+  if(req.method==='POST'&&req.url==='/chat-files'){
+   let name,to;
+   try{name=decodeURIComponent(req.headers['x-file-name']||'');to=decodeURIComponent(req.headers['x-chat-to']||'');}catch{return reply(400,{});}
+   const peer=()=>config.workstations.some(w=>w.id===to&&w.id!==seat.id&&w.enabled!==false);
+   if(!safeFileName(name)||!peer()||req.headers['content-type']!=='application/octet-stream')return reply(400,{});
+   if(Number(req.headers['content-length'])>MAX_FILE_BYTES)return reply(413,{});
+   let size=0,parts=[];
+   try{
+    for await(const part of req){size+=part.length;if(size>MAX_FILE_BYTES){reply(413,{});return;}parts.push(part);}
+    if(!size||!stillAllowed()||!peer())return reply(403,{});
+    const attachment=await store.save({from:seat.id,to,name,bytes:Buffer.concat(parts)});
+    if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
+    const message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment};
+    try{await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
+    if(stillAllowed()&&peer())for(const target of sockets.clients)if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
+    return reply(201,{id:attachment.id});
+   }catch{return reply(400,{error:'Не удалось сохранить файл'});}
+  }
+  if(req.method==='GET'&&req.url!=='/chat-files'){
+   try{
+    const result=await store.get(req.url.slice('/chat-files/'.length),seat.id);
+    if(!result||!stillAllowed()||!config.workstations.some(w=>w.id===(result.meta.from===seat.id?result.meta.to:result.meta.from)&&w.enabled!==false))return reply(404,{});
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length,'Content-Disposition':'attachment; filename="attachment"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
+    return res.end(result.bytes);
+   }catch{return reply(404,{});}
+  }
+  return reply(405,{});
+ }
  if(req.method==='GET'&&req.url==='/health'){
  if(!req.socket.encrypted)return reply(404,{});
  return reply(200,{service:'call-bridge',version:1});
@@ -183,6 +221,7 @@ let deviceFlow=null;
 function signOut() {
  clearActivation();
  chat=localChatStore(chatPath(null));
+ files=localFileStore(join(dirname(chatPath(null)),'files'));
  onboarding?.stop();
  licensing=null;
  onboarding=null;
@@ -197,6 +236,7 @@ function installLicense(settings){
  const next=createLicenseClient(settings);
  saveActivation(settings);
  chat=localChatStore(chatPath(settings));
+ files=localFileStore(join(dirname(chatPath(settings)),'files'));
  licensing=next;
  onboarding=onboardingReporter(settings);
  deviceFlow=null;
