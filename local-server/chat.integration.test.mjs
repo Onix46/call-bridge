@@ -230,6 +230,8 @@ test('two authenticated workstations exchange durable local private messages',as
  await chatRequest(a,updateTask,'chat-error');
  await chatRequest(after,{...updateTask,revision:2},'chat-error');
  await chatRequest(after,updateTask,'chat-task-saved');
+ await chatRequest(after,updateTask,'chat-task-saved');
+ await chatRequest(after,{...updateTask,status:'doing'},'chat-error');
  await wait(()=>a.frames.some(m=>m.type==='chat-task'&&m.task.id===task.submissionId&&m.task.status==='done'));
 
  const card=[{label:'Телефон',value:'+7 000 000-00-00'},{label:'Клиент',value:'Тестовая запись'}];

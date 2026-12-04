@@ -296,19 +296,31 @@ let visibleChatIds=[];
 let groupEditor=null;
 let requestedGroup;
 let pendingTask=null;
+let taskScope;
 const taskStatusNames=new Map([['open','Назначено'],['doing','В работе'],['done','Выполнено']]);
-function showTasks(tasks,self,peers){
+function showTasks(tasks,self,peers,scope,ready){
  const toggle=el('toggleTasks'),panel=el('chatTaskPanel');
- toggle.hidden=!Array.isArray(tasks);
- if(!tasks){
+ const available=Array.isArray(tasks);
+ const submit=el('chatTaskForm').querySelector('[type=submit]');
+ const statusMessage=el('chatTaskStatus');
+ const reconnect='Повторное подключение к шлюзу…';
+ if(taskScope!==scope||ready&&!available){
+  taskScope=scope;
   panel.hidden=true;
   toggle.setAttribute('aria-expanded','false');
-  el('chatTaskList').replaceChildren();
   el('chatTaskForm').reset();
+  el('taskComposer').open=false;
   pendingTask=null;
-  el('chatTaskStatus').textContent='';
+  statusMessage.textContent='';
+ }
+ toggle.hidden=!available&&panel.hidden;
+ submit.disabled=!available||Boolean(pendingTask?.saving);
+ if(!available){
+  el('chatTaskList').replaceChildren();
+  if(!panel.hidden&&!statusMessage.textContent)statusMessage.textContent=reconnect;
   return;
  }
+ if(statusMessage.textContent===reconnect)statusMessage.textContent='';
  const assigned=tasks.filter(task=>task.to===self&&task.status!=='done').length;
  toggle.textContent=assigned?'Поручения ('+assigned+')':'Поручения';
  if(panel.hidden)return;
@@ -342,8 +354,8 @@ function showTasks(tasks,self,peers){
     try{
      const result=await chrome.runtime.sendMessage({type:'chat-task-update',id:task.id,status:status.value,revision:task.revision});
      if(!result?.ok)throw Error(result?.error||'Не удалось обновить поручение');
-     el('chatTaskStatus').textContent='';
-    }catch(error){status.value=task.status;el('chatTaskStatus').textContent=error.message;}
+     if(taskScope===scope)el('chatTaskStatus').textContent='';
+    }catch(error){status.value=task.status;if(taskScope===scope)el('chatTaskStatus').textContent=error.message;}
     finally{status.disabled=false;}
    };
    item.append(status);
@@ -367,6 +379,7 @@ el('chatTaskForm').onsubmit=async event=>{
  const key=JSON.stringify(payload);
  if(pendingTask?.key!==key)pendingTask={key,id:crypto.randomUUID()};
  const attempt=pendingTask;
+ attempt.saving=true;
  button.disabled=true;
  try{
   const result=await chrome.runtime.sendMessage({type:'chat-task-create',...payload,submissionId:attempt.id});
@@ -377,7 +390,10 @@ el('chatTaskForm').onsubmit=async event=>{
   el('taskComposer').open=false;
   el('chatTaskStatus').textContent='Поручение назначено.';
  }catch(error){if(pendingTask===attempt)el('chatTaskStatus').textContent=error.message;}
- finally{button.disabled=false;}
+ finally{
+  attempt.saving=false;
+  await renderChat().catch(()=>{});
+ }
 };
 function closeGroupEditor(){
  groupEditor=null;
@@ -472,7 +488,7 @@ async function renderChat(){
  const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','connected']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  if(!chatWindow)return;
- showTasks(chatTasks,chatSelf,chatPeers);
+ showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
  const unreadCounts=new Map();
  for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
  const select=el('chatPeer'),previous=select.value;

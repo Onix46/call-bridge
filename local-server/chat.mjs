@@ -137,12 +137,13 @@ export function localChatStore(path='chat-messages.json') {
    const details=description===''?'':cleanChatText(description,1200);
    if(!name||details===null||!validDueDate(due)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
    return update(()=>{
-    if(to===actor||!allowed(to))throw Error('Invalid assignee');
+    if(to===actor||!allowed(actor))throw Error('Invalid assignee');
     const duplicate=tasks.find(task=>task.id===submissionId);
     if(duplicate){
      if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due)throw Error('Task ID already used');
      return {result:duplicate};
     }
+    if(!allowed(to))throw Error('Invalid assignee');
     if(tasks.length>=MAX_TASKS)throw Error('Task storage full');
     const time=Date.now();
     const task={id:submissionId,from:actor,to,title:name,description:details,due,status:'open',revision:1,createdAt:time,updatedAt:time};
@@ -150,10 +151,12 @@ export function localChatStore(path='chat-messages.json') {
    });
   },
   changeTask({id,status,revision},actor,allowed){
-   if(!taskStatuses.has(status))return Promise.reject(Error('Invalid task status'));
+   if(!taskStatuses.has(status)||!Number.isInteger(revision)||revision<1)return Promise.reject(Error('Invalid task status'));
    return update(()=>{
     const task=tasks.find(item=>item.id===id);
-    if(!allowed()||task?.to!==actor||task.revision!==revision)throw Error('Task cannot be updated');
+    if(!allowed()||task?.to!==actor)throw Error('Task cannot be updated');
+    if(task.status===status&&task.revision===revision+1)return {result:task};
+    if(task.revision!==revision)throw Error('Task has changed');
     if(task.status===status)return {result:task};
     const updated={...task,status,revision:task.revision+1,updatedAt:Date.now()};
     return {nextTasks:tasks.map(item=>item===task?updated:item),result:updated};

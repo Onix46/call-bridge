@@ -73,7 +73,8 @@ test('group membership, receipts and tasks survive reopening the local store',as
  const message={id:randomUUID(),from:'one',to:group.id,text:'Group note',time:Date.now()};
  await store.appendGroup(message,()=>true,allowed);
  await store.receipt('two',[message.id],true,allowed);
- const task=await store.createTask({to:'two',title:'Review',submissionId:randomUUID()},'one',allowed);
+ const taskDraft={to:'two',title:'Review',submissionId:randomUUID()};
+ const task=await store.createTask(taskDraft,'one',allowed);
  await store.changeTask({id:task.id,status:'done',revision:1},'two',()=>true);
 
  // The previous gateway reads and rewrites this file as an array.
@@ -96,6 +97,9 @@ test('group membership, receipts and tasks survive reopening the local store',as
  assert.deepEqual((await reopened.snapshot('two',seats)).unread,[{id:direct.id,from:'one'},{id:later.id,from:group.id}]);
  assert.deepEqual((await reopened.page('off',group.id)).messages,[]);
  assert.equal(reopened.tasksFor('two')[0].status,'done');
+ assert.equal((await reopened.createTask(taskDraft,'one',seat=>seat==='one')).status,'done');
+ assert.equal((await reopened.changeTask({id:task.id,status:'done',revision:1},'two',()=>true)).revision,2);
+ await assert.rejects(reopened.changeTask({id:task.id,status:'doing',revision:1},'two',()=>true));
  assert.deepEqual(reopened.tasksFor('off'),[]);
  assert.deepEqual((await reopened.page('one','two')).messages,[direct,reply]);
 
