@@ -10,6 +10,8 @@ if($argc!==7) {
  exit(2);
 }
 
+require __DIR__.'/windows-version-info.php';
+
 function localFile(string $path):string {
  $resolved=realpath($path);
  if(!$resolved||!is_file($resolved)||is_link($path))throw new RuntimeException('Invalid local file: '.basename($path));
@@ -20,20 +22,6 @@ function sourceSetting(string $path,string $pattern):string {
  $source=file_get_contents($path);
  if($source===false||!preg_match($pattern,$source,$matches))throw new RuntimeException('Setting missing in '.basename($path));
  return $matches[1];
-}
-
-function verifyWindows(string $installer,string $version):void {
- if(basename($installer)!=='CallBridge-Setup-'.$version.'-x64.exe')throw new RuntimeException('Windows installer filename does not match the checkout version');
- $file=fopen($installer,'rb');
- if(!$file)throw new RuntimeException('Cannot open Windows installer');
- try {
-  $header=fread($file,64);
-  if(strlen($header)!==64||substr($header,0,2)!=='MZ')throw new RuntimeException('Invalid Windows executable');
-  $offset=unpack('V',substr($header,60,4))[1];
-  if($offset<64||fseek($file,$offset)!==0||fread($file,4)!=="PE\x00\x00")throw new RuntimeException('Invalid Windows executable header');
- } finally {
-  fclose($file);
- }
 }
 
 function run(array $arguments):array {
@@ -93,6 +81,7 @@ try {
  [$status]=run(['git','-C',$repository,'diff','--quiet',$commit,'--','windows','android','extension','local-server']);
  if($status!==0)throw new RuntimeException('The checkout has local changes to release sources');
  $windowsVersion=sourceSetting($repository.'/windows/CallBridge.iss','/^AppVersion=([0-9]+\.[0-9]+\.[0-9]+)\r?$/m');
+ $windowsProduct=sourceSetting($repository.'/windows/CallBridge.iss','/^AppName=([^\r\n]+)\r?$/m');
  $gradle=$repository.'/android/app/build.gradle';
  $androidVersion=sourceSetting($gradle,"/versionName '([0-9]+\.[0-9]+\.[0-9]+)'/");
  $androidCode=sourceSetting($gradle,'/versionCode ([0-9]+)/');
@@ -100,7 +89,10 @@ try {
  $widgetSource=$repository.'/extension';
  $widgetVersion=json_decode(file_get_contents($widgetSource.'/manifest.json'),true,8,JSON_THROW_ON_ERROR)['version'];
 
- verifyWindows($windows,$windowsVersion);
+ if(basename($windows)!=='CallBridge-Setup-'.$windowsVersion.'-x64.exe') {
+  throw new RuntimeException('Windows installer filename does not match the checkout version');
+ }
+ verifyWindowsVersionInfo($windows,$windowsProduct,$windowsVersion);
  verifyAndroid($android,$aapt,$androidVersion,$androidCode,$androidId);
  if(file_exists($destination)||is_link($destination))throw new RuntimeException('Choose a new output directory');
  $parent=realpath(dirname($destination));
