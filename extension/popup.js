@@ -257,7 +257,7 @@ async function renderChat(){
   return button;
  }));
  el('chatPeerTitle').textContent=chatPeers.find(p=>p.id===peer)?.name||'Выберите коллегу';
- if(peer&&document.hasFocus()&&document.visibilityState==='visible'&&chatUnread.some(m=>m.from===peer))chrome.runtime.sendMessage({type:'chat-read',peer}).catch(()=>{});
+ if(peer&&document.hasFocus()&&document.visibilityState==='visible'&&chatUnread.some(m=>m.from===peer))chrome.runtime.sendMessage({type:'chat-read',peer,ids:chatMessages.filter(m=>m.from===peer&&m.to===chatSelf).map(m=>m.id)}).catch(()=>{});
  el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
   if(m.attachment){
