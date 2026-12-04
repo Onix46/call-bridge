@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rename,writeFile,rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
@@ -168,14 +168,26 @@ export function localChatStore(path='chat-messages.json') {
   },
   hasGroup(id,seat){return Boolean(member(lookup(id),seat));},
   groupGrant(id,seat){return member(lookup(id),seat)?.grant;},
-  saveGroup({id,name,members},actor,allowed){
+  saveGroup({id,name,members,submissionId},actor,allowed){
    const title=cleanChatText(name,80);
-   if(!title||!Array.isArray(members)||members.length>MAX_GROUP_MEMBERS)return Promise.reject(Error('Invalid group'));
+   if(!title||!Array.isArray(members)||members.length>MAX_GROUP_MEMBERS||members.some(seat=>typeof seat!=='string')||
+    submissionId!==undefined&&(id!==undefined||typeof submissionId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(submissionId)))return Promise.reject(Error('Invalid group'));
    const selected=[...new Set([actor,...members])];
+   const creation=submissionId===undefined?undefined:{
+    id:submissionId,
+    hash:createHash('sha256').update(JSON.stringify([title,[...selected].sort()])).digest('hex')
+   };
    return update(()=>{
+    if(!allowed(actor)||selected.length<2||selected.length>MAX_GROUP_MEMBERS)throw Error('Invalid group');
+    const prior=creation&&groups.find(item=>item.owner===actor&&item.creation?.id===creation.id);
+    if(prior){
+     if(prior.creation.hash!==creation.hash)throw Error('Group submission ID already used');
+     return {result:{id:prior.id,affected:new Set([actor])}};
+    }
     const existing=id===undefined?null:lookup(id);
-    if((id!==undefined&&existing?.owner!==actor)||(!existing&&groups.length>=MAX_GROUPS)||selected.length<2||selected.length>MAX_GROUP_MEMBERS||!selected.every(allowed))throw Error('Invalid group');
-    const group={id:existing?.id??'group:'+randomUUID(),owner:actor,name:title,members:selected.map(seat=>member(existing,seat)??{seat,grant:randomUUID()})};
+    if((id!==undefined&&existing?.owner!==actor)||(!existing&&groups.length>=MAX_GROUPS)||!selected.every(allowed))throw Error('Invalid group');
+    const group={...existing,id:existing?.id??'group:'+randomUUID(),owner:actor,name:title,
+     members:selected.map(seat=>member(existing,seat)??{seat,grant:randomUUID()}),...(creation?{creation}:{})};
     return {nextGroups:existing?groups.map(item=>item===existing?group:item):[...groups,group],result:{id:group.id,affected:new Set([...selected,...(existing?.members??[]).map(entry=>entry.seat)])}};
    });
   },

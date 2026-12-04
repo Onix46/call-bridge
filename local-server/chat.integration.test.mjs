@@ -153,14 +153,20 @@ test('two authenticated workstations exchange durable local private messages',as
  assert.equal(after.frames.find(m=>m.type==='chat-history').messages.at(-1).attachment.id,id);
  assert.equal(after.frames.find(m=>m.type==='chat-history').messages.filter(m=>m.attachment?.id===id).length,1);
 
- async function saveGroup(client,name,members,groupId,type='chat-group-saved'){
+ async function saveGroup(client,name,members,groupId,type='chat-group-saved',submissionId){
   const requestId=randomUUID();
-  send(client,{type:'chat-group-save',name,members,id:groupId,requestId});
+  send(client,{type:'chat-group-save',name,members,id:groupId,requestId,submissionId});
   await wait(()=>client.frames.some(m=>m.type===type&&m.requestId===requestId));
   return client.frames.find(m=>m.type===type&&m.requestId===requestId);
  }
  await saveGroup(a,'Invalid',[disabled.id],undefined,'chat-error');
- const group=(await saveGroup(a,'Рабочие файлы',['two'])).id;
+ const createId=randomUUID();
+ const group=(await saveGroup(a,'Рабочие файлы',['two'],undefined,'chat-group-saved',createId)).id;
+ a.socket.terminate();
+ a=await connect(one);
+ assert.equal((await saveGroup(a,'Рабочие файлы',['two'],undefined,'chat-group-saved',createId)).id,group);
+ await saveGroup(a,'Другая группа',['two'],undefined,'chat-error',createId);
+ assert.equal(a.frames.filter(m=>m.type==='chat-history').at(-1).peers.filter(peer=>peer.group).length,1);
  assert.match(group,/^group:/);
  const groupPeer=client=>client.frames.filter(m=>m.type==='chat-history').at(-1).peers.find(peer=>peer.id===group);
  assert.deepEqual(groupPeer(a),{id:group,name:'Рабочие файлы',group:true,editable:true,members:['one','two']});

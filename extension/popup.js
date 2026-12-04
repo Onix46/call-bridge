@@ -387,12 +387,13 @@ function closeGroupEditor(){
  el('chatGroupStatus').textContent='';
 }
 async function openGroupEditor(id){
- const {chatPeers=[],chatGroups,connected}=await chrome.storage.session.get(['chatPeers','chatGroups','connected']);
+ const {chatPeers=[],chatGroups,chatScope,connected}=await chrome.storage.session.get(['chatPeers','chatGroups','chatScope','connected']);
  if(!chatGroups||!connected)return;
  const group=chatPeers.find(peer=>peer.id===id&&peer.editable);
  if(id&&!group)return;
  closeGroupEditor();
- groupEditor={id};
+ groupEditor={id,scope:chatScope};
+ el('chatGroupForm').querySelector('[type=submit]').disabled=false;
  el('chatGroupName').value=group?.name??'';
  const selected=new Set(group?.members??[]);
  for(const peer of chatPeers.filter(peer=>!peer.group)){
@@ -410,21 +411,29 @@ el('cancelChatGroup').onclick=closeGroupEditor;
 el('chatGroupForm').onsubmit=async event=>{
  event.preventDefault();
  const editor=groupEditor;
- if(!editor)return;
+ if(!editor||editor.saving)return;
  const name=el('chatGroupName').value.trim();
  const members=[...el('chatGroupMembers').querySelectorAll('input:checked')].map(input=>input.value);
  const button=el('chatGroupForm').querySelector('[type=submit]');
  if(!name||!members.length||members.length>24){el('chatGroupStatus').textContent='Укажите название и выберите от 1 до 24 коллег.';return;}
+ if(editor.id===undefined){
+  const key=JSON.stringify([name,members]);
+  if(editor.submission?.key!==key)editor.submission={key,id:crypto.randomUUID()};
+ }
+ editor.saving=true;
  button.disabled=true;
  try{
-  const result=await chrome.runtime.sendMessage({type:'chat-group-save',id:editor.id,name,members});
+  const result=await chrome.runtime.sendMessage({type:'chat-group-save',id:editor.id,name,members,submissionId:editor.submission?.id});
   if(editor!==groupEditor)return;
   if(!result?.ok)throw Error(result?.error||'Не удалось сохранить группу');
   requestedGroup=result.id;
   closeGroupEditor();
   await renderChat();
  }catch(error){if(editor===groupEditor)el('chatGroupStatus').textContent=error.message;}
- finally{button.disabled=false;}
+ finally{
+  editor.saving=false;
+  if(editor===groupEditor)await renderChat().catch(()=>{});
+ }
 };
 function markVisibleChat(){
  if(!dialog||dialog!==renderedDialog||!document.hasFocus()||document.visibilityState!=='visible')return;
@@ -460,7 +469,7 @@ async function loadDialog(target){
 }
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','connected']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  if(!chatWindow)return;
  showTasks(chatTasks,chatSelf,chatPeers);
@@ -477,7 +486,8 @@ async function renderChat(){
  const selectedPeer=chatPeers.find(item=>item.id===peer);
  el('newChatGroup').hidden=!chatGroups||!chatPeers.some(item=>!item.group);
  el('editChatGroup').hidden=!selectedPeer?.editable;
- if(groupEditor&&(!chatGroups||groupEditor.id&&!chatPeers.some(item=>item.id===groupEditor.id&&item.editable)))closeGroupEditor();
+ if(groupEditor&&(chatScope!==groupEditor.scope||chatRevision&&(!chatGroups||groupEditor.id&&!chatPeers.some(item=>item.id===groupEditor.id&&item.editable))))closeGroupEditor();
+ if(groupEditor)el('chatGroupForm').querySelector('[type=submit]').disabled=!connected||!chatGroups||groupEditor.saving;
  if(!peer||!chatRevision)dialog=null;
  else if(dialog?.peer!==peer||dialog.revision!==chatRevision){
   dialog={peer,revision:chatRevision,messages:[],receipts:new Map(),before:null};

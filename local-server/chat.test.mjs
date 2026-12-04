@@ -68,7 +68,8 @@ test('group membership, receipts and tasks survive reopening the local store',as
  const allowed=id=>seats.some(seat=>seat.id===id&&seat.enabled);
  const direct=validateChatMessage({type:'chat-send',to:'two',text:'Personal note'},'one',seats);
  await store.append(direct);
- const group=await store.saveGroup({name:'Team',members:['two']},'one',allowed);
+ const creation={name:'Team',members:['two'],submissionId:randomUUID()};
+ const group=await store.saveGroup(creation,'one',allowed);
  const message={id:randomUUID(),from:'one',to:group.id,text:'Group note',time:Date.now()};
  await store.appendGroup(message,()=>true,allowed);
  await store.receipt('two',[message.id],true,allowed);
@@ -83,6 +84,9 @@ test('group membership, receipts and tasks survive reopening the local store',as
 
  const reopened=localChatStore(path);
  await reopened.load();
+ await reopened.saveGroup({id:group.id,name:'Renamed team',members:['two']},'one',allowed);
+ assert.equal((await reopened.saveGroup(creation,'one',allowed)).id,group.id);
+ assert.equal(reopened.groupsFor('two',seats)[0].name,'Renamed team');
  assert.equal(reopened.groupsFor('two',seats)[0].id,group.id);
  assert.deepEqual(reopened.groupsFor('off',seats),[]);
  assert.equal((await reopened.page('one',group.id)).messages[0].readCount,1);

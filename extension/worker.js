@@ -55,7 +55,7 @@ async function connect(){
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
   const state={...reconcileUnread(previous,m.messages,m.self,m.peers,m.unread),scope};
   await chrome.storage.local.set({chatReadState:state});
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatCards:m.cards===true,chatReceipts:[]});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatScope:scope,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatCards:m.cards===true,chatReceipts:[]});
   confirmIncoming(ws,m.messages,m.self,state);
   if(Array.isArray(m.unread)){
    const recent=new Set(m.messages.map(message=>message.id));
@@ -197,9 +197,9 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
  }
  if(message?.type==='chat-group-save'){
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
-  const {id,name,members}=message;
+  const {id,name,members,submissionId}=message;
   if(typeof name!=='string'||name.length>80||!Array.isArray(members)||members.length>25||(id!==undefined&&typeof id!=='string')){reply({ok:false,error:'Проверьте название и список коллег'});return;}
-  return requestChat({type:'chat-group-save',id,name,members},reply,8000,'Шлюз не подтвердил сохранение группы');
+  return requestChat({type:'chat-group-save',id,name,members,submissionId},reply,8000,'Шлюз не подтвердил сохранение группы. Проверьте список групп перед повтором.');
  }
  if(message?.type==='chat-task-create'||message?.type==='chat-task-update'){
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
