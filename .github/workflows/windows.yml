@@ -38,6 +38,12 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Install Inno Setup 6 on the Windows runner before starting this workflow.' }
           ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
+      - name: Upload Windows installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-windows-x64-candidate
+          path: windows/output/*.exe
+          if-no-files-found: error
       - name: Check network preparation script syntax
         shell: pwsh
         run: |
@@ -88,9 +94,3 @@ jobs:
           $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
           if ($setup.Count -ne 1) { throw 'Expected one installer' }
           ./windows/Test-Installer.ps1 -Installer $setup[0].FullName
-      - uses: actions/upload-artifact@v4
-        with:
-          name: call-bridge-windows-x64
-          path: windows/output/*.exe
-          if-no-files-found: error
-
