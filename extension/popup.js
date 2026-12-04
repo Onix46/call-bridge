@@ -121,6 +121,24 @@ function callField({id,label,value}){
  row.append(text,button);
  return row;
 }
+function retryableChatSender(){
+ let pending,sending=false;
+ return async payload=>{
+  if(sending)throw Error('Дождитесь подтверждения отправки');
+  const key=JSON.stringify(payload);
+  if(pending?.key!==key)pending={key,id:crypto.randomUUID()};
+  sending=true;
+  try{
+   const result=await chrome.runtime.sendMessage({type:'chat-send',...payload,submissionId:pending.id});
+   if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
+   pending=null;
+   return result;
+  }finally{sending=false;}
+ };
+}
+const sendCardMessage=retryableChatSender();
+const sendTextMessage=retryableChatSender();
+let textSending=false,textStatus;
 function shareClientCard(fields,peers){
  const options=fields.map(({label,value})=>({label,value:String(value)})).filter(field=>field.label.length<=80&&field.value.length<=500).slice(0,16);
  if(!options.length||!peers.length)return null;
@@ -148,8 +166,7 @@ function shareClientCard(fields,peers){
   if(!card.length||card.reduce((length,field)=>length+field.label.length+field.value.length,0)>2000){status.textContent='Выберите поля карточки общим объёмом до 2000 символов.';return;}
   send.disabled=true;
   try{
-   const result=await chrome.runtime.sendMessage({type:'chat-send',to:recipient.value,text:'Карточка клиента',card});
-   if(!result?.ok)throw Error(result?.error||'Не удалось передать карточку');
+   await sendCardMessage({to:recipient.value,text:'Карточка клиента',card});
    status.textContent='Карточка отправлена в личный диалог.';
   }catch(error){status.textContent=error.message;}
   finally{send.disabled=false;}
@@ -536,8 +553,8 @@ async function renderChat(){
  el('chatText').disabled=!peer;
  el('chatFile').disabled=!peer;
  el('sendChatFile').disabled=!peer||fileBusy;
- el('chatForm').querySelector('button').disabled=!peer;
- el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
+ el('chatForm').querySelector('button').disabled=!peer||textSending;
+ el('chatStatus').textContent=(textStatus?.to===peer?textStatus.text:'')||chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
 el('olderMessages').onclick=()=>{if(dialog)loadDialog(dialog).catch(()=>{});};
 el('chatMessages').addEventListener('scroll',markVisibleChat);
@@ -549,15 +566,21 @@ document.addEventListener('visibilitychange',()=>renderChat().catch(()=>{}));
 el('chatForm').onsubmit=async event=>{
  event.preventDefault();
  const to=el('chatPeer').value,text=el('chatText').value.trim();
- if(!to||!text)return;
+ if(!to||!text||textSending)return;
+ textSending=true;
  const button=el('chatForm').querySelector('button');button.disabled=true;
- el('chatStatus').textContent='Отправляем…';
+ textStatus={to,text:'Отправляем…'};
+ el('chatStatus').textContent=textStatus.text;
  try{
-  const result=await chrome.runtime.sendMessage({type:'chat-send',to,text});
-  if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
-  if(el('chatText').value.trim()===text&&el('chatPeer').value===to)el('chatText').value='';el('chatStatus').textContent='Сохранено на локальном шлюзе';
- }catch(error){el('chatStatus').textContent=error.message||'Ошибка отправки';}
- finally{button.disabled=false;}
+  await sendTextMessage({to,text});
+  if(el('chatText').value.trim()===text&&el('chatPeer').value===to)el('chatText').value='';
+  textStatus={to,text:'Сохранено на локальном шлюзе'};
+ }catch(error){textStatus={to,text:error.message||'Ошибка отправки'};}
+ finally{
+  textSending=false;
+  button.disabled=!el('chatPeer').value;
+  if(el('chatPeer').value===to)el('chatStatus').textContent=textStatus.text;
+ }
 };
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});

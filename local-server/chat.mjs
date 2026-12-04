@@ -107,7 +107,7 @@ export function localChatStore(path='chat-messages.json') {
   return Boolean(entry&&message.audience?.some(recipient=>recipient.seat===seat&&recipient.grant===entry.grant));
  };
  function view(message,seat){
-  const {audience,groupReceipts,uploadDigest,uploadRequestId,...visible}=message;
+  const {audience,groupReceipts,uploadDigest,uploadRequestId,submissionId,...visible}=message;
   if(!message.group)return visible;
   if(!groupCanRead(message,seat))return null;
   const entry=audience.find(recipient=>recipient.seat===seat);
@@ -174,6 +174,27 @@ export function localChatStore(path='chat-messages.json') {
     if(!allowed()||!member(group,message.from))throw Error('Group access denied');
     const record={...message,group:true,audience:group.members.filter(entry=>enabled(entry.seat))};
     return {nextGroupMessages:[...groupMessages,record].slice(-MAX_MESSAGES),result:record};
+   });
+  },
+  sendMessage(message,{group,submissionId,allowed,enabled}){
+   return update(()=>{
+    const channel=group?lookup(message.to):null;
+    if(!allowed()||(group&&!member(channel,message.from)))throw Error('Chat access denied');
+    const matches=item=>item.from===message.from&&item.submissionId===submissionId;
+    const prior=submissionId&&(messages.find(matches)??groupMessages.find(matches));
+    if(prior){
+     if(prior.to!==message.to||prior.text!==message.text||JSON.stringify(prior.card)!==JSON.stringify(message.card)||
+      Boolean(prior.group)!==group||group&&!groupCanRead(prior,message.from))throw Error('Message ID already used');
+     return {result:{message:prior,duplicate:true}};
+    }
+    const saved={
+     ...message,
+     ...(submissionId?{submissionId}:{}),
+     ...(group?{group:true,audience:channel.members.filter(entry=>enabled(entry.seat))}:{})
+    };
+    const result={message:saved,duplicate:false};
+    return group?{nextGroupMessages:[...groupMessages,saved].slice(-MAX_MESSAGES),result}:
+     {next:[...messages,saved].slice(-MAX_MESSAGES),result};
    });
   },
   async groupAttachment(id,seat){

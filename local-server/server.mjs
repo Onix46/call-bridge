@@ -142,14 +142,18 @@ async function chatMessage(client,raw){
  if(data.type!=='chat-send')return;
  const group=isGroup(data.to);
  const text=group&&data.card===undefined?cleanChatText(data.text):null;
- let message=group?(text&&{id:randomUUID(),from:client.workstation,to:data.to,text,time:Date.now()}):validateChatMessage(data,client.workstation,config.workstations);
- if(!message){reject('Недопустимый получатель или сообщение');return;}
+ const message=group?(text&&{id:randomUUID(),from:client.workstation,to:data.to,text,time:Date.now()}):validateChatMessage(data,client.workstation,config.workstations);
+ const submissionId=data.submissionId;
+ if(!message||submissionId!==undefined&&(typeof submissionId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(submissionId))){
+  reject('Недопустимый получатель или сообщение');return;
+ }
+ const allowed=()=>history===chat&&chatAuthorized(client)&&peerAllowed(message.to);
+ let saved;
  try{
-  message=group?await history.appendGroup(message,()=>history===chat&&chatAuthorized(client),enabledSeat):await history.append(message);
+  saved=await history.sendMessage(message,{group,submissionId,allowed,enabled:enabledSeat});
  }catch{reject('Не удалось сохранить сообщение');return;}
- if(history!==chat||!chatAuthorized(client)||!peerAllowed(message.to))return;
- sendChat(client,{type:'chat-accepted',requestId,id:message.id});
- publishChat(history,message);
+ if(allowed())sendChat(client,{type:'chat-accepted',requestId,id:saved.message.id});
+ if(!saved.duplicate&&history===chat&&enabledSeat(message.from)&&peerAllowed(message.to))publishChat(history,saved.message);
 }
 function recentlySeenPhones() {
  const cutoff=Date.now()-45*60*1000;

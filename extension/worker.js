@@ -200,10 +200,10 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   return requestChat(message,reply,8000,'Шлюз не подтвердил сохранение поручения');
  }
  if(message?.type==='chat-send'){
-  const {to,text,card}=message;
+  const {to,text,card,submissionId}=message;
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   if(typeof to!=='string'||typeof text!=='string'||!text.trim()||text.length>2000){reply({ok:false,error:'Проверьте текст сообщения'});return;}
-  return requestChat({type:'chat-send',to,text,card},reply,12000,'Отправка не подтверждена. Проверьте историю перед повтором.');
+  return requestChat({type:'chat-send',to,text,card,submissionId},reply,12000,'Отправка не подтверждена. Проверьте историю перед повтором.');
  }
  if(message?.type==='retry-connection'){
   connect();

@@ -29,17 +29,20 @@ test('two authenticated workstations exchange durable local private messages',as
   await wait(()=>frames.some(m=>m.type==='chat-history'));
   return {socket,frames};
  }
- const a=await connect(one),b=await connect(two);
+ let a=await connect(one);
+ const b=await connect(two);
  assert.deepEqual(a.frames.find(m=>m.type==='chat-history').peers.map(p=>p.id),['two','third']);
  a.socket.send(JSON.stringify({type:'chat-send',to:'disabled',text:'not allowed'}));
  await wait(()=>a.frames.some(m=>m.type==='chat-error'));
  assert.equal(b.frames.some(m=>m.type==='chat-message'),false);
  const textRequest=randomUUID();
- a.socket.send(JSON.stringify({type:'chat-send',to:'two',text:'Hello local',requestId:textRequest}));
+ const submissionId=randomUUID();
+ a.socket.send(JSON.stringify({type:'chat-send',to:'two',text:'Hello local',requestId:textRequest,submissionId}));
  await wait(()=>a.frames.some(m=>m.type==='chat-message')&&b.frames.some(m=>m.type==='chat-message'));
  const posted=b.frames.find(m=>m.type==='chat-message').message;
  assert.deepEqual(a.frames.find(m=>m.type==='chat-accepted'),{type:'chat-accepted',requestId:textRequest,id:posted.id});
  assert.equal(posted.text,'Hello local');assert.equal(posted.from,'one');assert.equal(posted.to,'two');
+ assert.equal(posted.submissionId,undefined);
  const outsider=await connect(third);
  const send=(client,payload)=>client.socket.send(JSON.stringify(payload));
  async function page(client,peer,before,type='chat-page'){
@@ -69,6 +72,15 @@ test('two authenticated workstations exchange durable local private messages',as
  send(b,{type:'chat-receipt',ids:[posted.id],read:false});
  assert.equal((await page(a,'two')).messages[0].readAt,read.readAt);
  assert.equal(outsider.frames.some(m=>m.type==='chat-receipts'),false);
+ a.socket.terminate();
+ a=await connect(one);
+ const retryText=randomUUID(),changedText=randomUUID();
+ send(a,{type:'chat-send',to:'two',text:'Hello local',requestId:retryText,submissionId});
+ send(a,{type:'chat-send',to:'two',text:'Edited after sending',requestId:changedText,submissionId});
+ await wait(()=>a.frames.some(m=>m.type==='chat-accepted'&&m.requestId===retryText)&&a.frames.some(m=>m.type==='chat-error'&&m.requestId===changedText));
+ assert.equal(a.frames.find(m=>m.requestId===retryText).id,posted.id);
+ assert.equal((await page(a,'two')).messages.length,1);
+ assert.equal(b.frames.filter(m=>m.type==='chat-message').length,1);
  b.socket.terminate();
  const reconnected=await connect(two);
  assert.deepEqual(reconnected.frames.find(m=>m.type==='chat-history').messages.map(m=>m.text),['Hello local']);
@@ -114,11 +126,17 @@ test('two authenticated workstations exchange durable local private messages',as
  await saveGroup(after,'Unauthorized',['one','third'],group,'chat-error');
 
  const groupRequest=randomUUID();
- send(a,{type:'chat-send',to:group,text:'Text for group',requestId:groupRequest});
+ const groupSubmission=randomUUID(),groupRetry=randomUUID();
+ send(a,{type:'chat-send',to:group,text:'Text for group',requestId:groupRequest,submissionId:groupSubmission});
+ send(a,{type:'chat-send',to:group,text:'Text for group',requestId:groupRetry,submissionId:groupSubmission});
  await wait(()=>after.frames.some(m=>m.type==='chat-message'&&m.message.group===true));
  const groupText=after.frames.find(m=>m.type==='chat-message'&&m.message.group===true).message;
  assert.equal(groupText.audience,undefined);
+ assert.equal(groupText.submissionId,undefined);
  assert.equal(groupText.text,'Text for group');
+ await wait(()=>a.frames.some(m=>m.type==='chat-accepted'&&m.requestId===groupRetry));
+ assert.equal(a.frames.find(m=>m.requestId===groupRetry).id,groupText.id);
+ assert.equal((await page(a,group)).messages.length,1);
  assert.equal(outsider.frames.some(m=>m.type==='chat-message'&&m.message.to===group),false);
  send(after,{type:'chat-receipt',ids:[groupText.id],read:true});
  await wait(()=>a.frames.some(m=>m.type==='chat-receipts'&&m.receipts.some(receipt=>receipt.id===groupText.id&&receipt.readCount===1)));

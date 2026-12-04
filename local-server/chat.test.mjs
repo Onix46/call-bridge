@@ -102,3 +102,23 @@ test('group membership, receipts and tasks survive reopening the local store',as
  assert.equal(migrated.tasksFor('two')[0].status,'done');
 });
 
+test('retrying a saved client card after a gateway restart returns the original message',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'cb-chat-retry-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'messages.json');
+ const card=[{label:'Код клиента',value:'0007'}];
+ const first=validateChatMessage({type:'chat-send',to:'two',text:'Карточка клиента',card},'one',seats);
+ const options={group:false,submissionId:randomUUID(),allowed:()=>true};
+ const stored=await localChatStore(path).sendMessage(first,options);
+ assert.equal(stored.duplicate,false);
+
+ const restarted=localChatStore(path);
+ const resend={...first,id:randomUUID(),time:Date.now()};
+ const retry=await restarted.sendMessage(resend,options);
+ assert.equal(retry.duplicate,true);
+ assert.equal(retry.message.id,first.id);
+ await assert.rejects(restarted.sendMessage({...resend,card:[{...card[0],value:'0008'}]},options));
+ await assert.rejects(restarted.sendMessage(resend,{...options,allowed:()=>false}));
+ assert.deepEqual((await restarted.page('two','one')).messages,[first]);
+});
+
