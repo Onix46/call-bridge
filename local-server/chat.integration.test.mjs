@@ -143,5 +143,40 @@ test('two authenticated workstations exchange durable local private messages',as
  await saveGroup(a,'Рабочие файлы',['third','two'],group);
  assert.deepEqual((await page(after,group)).messages,[]);
  assert.equal((await download(newFile,two.token)).status,404);
+
+ async function chatRequest(client,data,type){
+  const requestId=randomUUID();
+  send(client,{...data,requestId});
+  await wait(()=>client.frames.some(m=>m.type===type&&m.requestId===requestId));
+  return client.frames.find(m=>m.type===type&&m.requestId===requestId);
+ }
+ const task={type:'chat-task-create',submissionId:randomUUID(),to:'two',title:'Проверить поставку',description:'Сверить накладную',due:'2026-12-10'};
+ await chatRequest(a,{...task,due:'2026-02-31'},'chat-error');
+ await chatRequest(a,{...task,to:'disabled'},'chat-error');
+ await chatRequest(a,task,'chat-task-saved');
+ await chatRequest(a,task,'chat-task-saved');
+ await wait(()=>after.frames.some(m=>m.type==='chat-task'&&m.task.id===task.submissionId&&m.task.status==='open'));
+ assert.equal(outsider.frames.some(m=>m.type==='chat-task'),false);
+ const updateTask={type:'chat-task-update',id:task.submissionId,revision:1,status:'done'};
+ await chatRequest(outsider,updateTask,'chat-error');
+ await chatRequest(a,updateTask,'chat-error');
+ await chatRequest(after,{...updateTask,revision:2},'chat-error');
+ await chatRequest(after,updateTask,'chat-task-saved');
+ await wait(()=>a.frames.some(m=>m.type==='chat-task'&&m.task.id===task.submissionId&&m.task.status==='done'));
+
+ const card=[{label:'Телефон',value:'+7 000 000-00-00'},{label:'Клиент',value:'Тестовая запись'}];
+ await chatRequest(a,{type:'chat-send',to:group,text:'Карточка клиента',card},'chat-error');
+ await chatRequest(a,{type:'chat-send',to:'two',text:'Карточка клиента',card:[{label:'x',value:'X'.repeat(501)}]},'chat-error');
+ const shared=await chatRequest(a,{type:'chat-send',to:'two',text:'Карточка клиента',card},'chat-accepted');
+ await wait(()=>after.frames.some(m=>m.type==='chat-message'&&m.message.id===shared.id));
+ assert.deepEqual((await page(after,'one')).messages.find(message=>message.id===shared.id).card,card);
+ assert.equal((await page(outsider,'one')).messages.some(message=>message.id===shared.id),false);
+ after.socket.terminate();
+ const final=await connect(two);
+ const tasks=final.frames.find(message=>message.type==='chat-history').tasks;
+ assert.equal(tasks.length,1);
+ assert.equal(tasks[0].status,'done');
+ assert.equal(tasks[0].revision,2);
+ assert.ok(final.frames.find(message=>message.type==='chat-history').messages.some(message=>message.id===shared.id));
 });
 

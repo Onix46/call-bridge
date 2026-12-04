@@ -59,3 +59,27 @@ test('dialog pages stay ordered and private when other chats fill the recent his
  assert.equal(last.before,null);
  assert.deepEqual(await store.page('one','two',other[0].id),{messages:[],before:null});
 });
+
+test('group membership, receipts and tasks survive reopening the local store',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'cb-chat-reopen-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'messages.json');
+ const store=localChatStore(path);
+ const allowed=id=>seats.some(seat=>seat.id===id&&seat.enabled);
+ const group=await store.saveGroup({name:'Team',members:['two']},'one',allowed);
+ const message={id:randomUUID(),from:'one',to:group.id,text:'Group note',time:Date.now()};
+ await store.appendGroup(message,()=>true,allowed);
+ await store.receipt('two',[message.id],true,allowed);
+ const task=await store.createTask({to:'two',title:'Review',submissionId:randomUUID()},'one',allowed);
+ await store.changeTask({id:task.id,status:'done',revision:1},'two',()=>true);
+
+ const reopened=localChatStore(path);
+ await reopened.load();
+ assert.equal(reopened.groupsFor('two',seats)[0].id,group.id);
+ assert.deepEqual(reopened.groupsFor('off',seats),[]);
+ assert.equal((await reopened.page('one',group.id)).messages[0].readCount,1);
+ assert.deepEqual((await reopened.page('off',group.id)).messages,[]);
+ assert.equal(reopened.tasksFor('two')[0].status,'done');
+ assert.deepEqual(reopened.tasksFor('off'),[]);
+});
+

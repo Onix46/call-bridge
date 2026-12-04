@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {localFileStore,safeFileName,MAX_FILE_BYTES} from './chat-files.mjs';
 
 test('attachment names cannot specify paths or control characters',()=>{
- for(const name of ['../file','..','a/b','a\\b','a\u0000b','   '])assert.equal(safeFileName(name),null);
+ for(const name of ['../file','..',' .. ',' . ','a/b','a\\b','a\u0000b','   '])assert.equal(safeFileName(name),null);
  assert.equal(safeFileName('Документ.xlsx'),'Документ.xlsx');
 });
 test('attachment access is restricted to participants and installation storage',async()=>{
@@ -37,3 +37,4 @@ test('invalid or oversized uploads do not create files',async()=>{
   assert.deepEqual(await readdir(root),[]);
  }finally{await rm(root,{recursive:true,force:true});}
 });
+

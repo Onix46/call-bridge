@@ -8,6 +8,8 @@ export const CHAT_PAGE_SIZE=30;
 const MAX_MESSAGES=5000;
 const MAX_GROUPS=100;
 const MAX_GROUP_MEMBERS=25;
+const MAX_TASKS=500;
+const taskStatuses=new Set(['open','doing','done']);
 export function cleanChatText(value,max=MAX_CHAT_LENGTH){
  if(typeof value!=='string')return null;
  const text=value.trim();
@@ -19,11 +21,30 @@ export function validateChatMessage(input, sender, workstations) {
  if(!to || to.id===sender || !workstations.some(w=>w.id===sender && w.enabled!==false)) return null;
  const text=cleanChatText(input.text);
  if(!text)return null;
- return {id:randomUUID(),from:sender,to:to.id,text,time:Date.now()};
+ const card=input.card===undefined?undefined:cleanClientCard(input.card);
+ if(card===null)return null;
+ return {id:randomUUID(),from:sender,to:to.id,text,time:Date.now(),...(card?{card}:{})};
+}
+function cleanClientCard(fields){
+ if(!Array.isArray(fields)||!fields.length||fields.length>16)return null;
+ const card=[];
+ for(const field of fields){
+  const label=cleanChatText(field?.label,80),value=cleanChatText(field?.value,500);
+  if(!label||!value)return null;
+  card.push({label,value});
+ }
+ return card.reduce((length,field)=>length+field.label.length+field.value.length,0)<=2000?card:null;
+}
+function validDueDate(value){
+ if(value==='')return true;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const date=new Date(value);
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
 }
 export function localChatStore(path='chat-messages.json') {
  let messages=[];
  let groups=[];
+ let tasks=[];
  let groupRevision=0;
  let queue=Promise.resolve();
  let loading;
@@ -32,24 +53,27 @@ export function localChatStore(path='chat-messages.json') {
    const data=JSON.parse(await readFile(path,'utf8'));
    const list=Array.isArray(data)?data:data?.messages;
    if(!Array.isArray(list)||(!Array.isArray(data)&&!Array.isArray(data.groups)))throw Error('Invalid local chat data');
+   if(data.tasks!==undefined&&!Array.isArray(data.tasks))throw Error('Invalid local tasks');
    messages=list.filter(m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time)).slice(-MAX_MESSAGES);
    groups=Array.isArray(data)?[]:data.groups;
+   tasks=data.tasks??[];
   }catch(e){if(e.code!=='ENOENT')throw e;}
  })().catch(error=>{loading=undefined;throw error;});
  const update=change=>{
   const job=queue.then(async()=>{
    await load();
-   const {next=messages,nextGroups=groups,result}=change(messages);
-   if(next===messages&&nextGroups===groups)return result;
+   const {next=messages,nextGroups=groups,nextTasks=tasks,result}=change(messages);
+   if(next===messages&&nextGroups===groups&&nextTasks===tasks)return result;
    await mkdir(dirname(path),{recursive:true,mode:0o700});
    const temporary=path+'.'+randomUUID()+'.tmp';
    try{
-    const data=nextGroups.length?{messages:next,groups:nextGroups}:next;
+    const data=nextGroups.length||nextTasks.length?{messages:next,groups:nextGroups,tasks:nextTasks}:next;
     await writeFile(temporary,JSON.stringify(data),{flag:'wx',mode:0o600});
     await rename(temporary,path);
     messages=next;
     if(groups!==nextGroups)groupRevision++;
     groups=nextGroups;
+    tasks=nextTasks;
    }finally{await rm(temporary,{force:true}).catch(()=>{});}
    return result;
   });
@@ -76,6 +100,34 @@ export function localChatStore(path='chat-messages.json') {
   view,
   groupCanRead,
   groupRevision:()=>groupRevision,
+  tasksFor(seat){return tasks.filter(task=>task.from===seat||task.to===seat);},
+  createTask({to,title,description='',due='',submissionId},actor,allowed){
+   const name=cleanChatText(title,120);
+   const details=description===''?'':cleanChatText(description,1200);
+   if(!name||details===null||!validDueDate(due)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
+   return update(()=>{
+    if(to===actor||!allowed(to))throw Error('Invalid assignee');
+    const duplicate=tasks.find(task=>task.id===submissionId);
+    if(duplicate){
+     if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due)throw Error('Task ID already used');
+     return {result:duplicate};
+    }
+    if(tasks.length>=MAX_TASKS)throw Error('Task storage full');
+    const time=Date.now();
+    const task={id:submissionId,from:actor,to,title:name,description:details,due,status:'open',revision:1,createdAt:time,updatedAt:time};
+    return {nextTasks:[...tasks,task],result:task};
+   });
+  },
+  changeTask({id,status,revision},actor,allowed){
+   if(!taskStatuses.has(status))return Promise.reject(Error('Invalid task status'));
+   return update(()=>{
+    const task=tasks.find(item=>item.id===id);
+    if(!allowed()||task?.to!==actor||task.revision!==revision)throw Error('Task cannot be updated');
+    if(task.status===status)return {result:task};
+    const updated={...task,status,revision:task.revision+1,updatedAt:Date.now()};
+    return {nextTasks:tasks.map(item=>item===task?updated:item),result:updated};
+   });
+  },
   groupsFor(seat,workstations){
    const enabled=new Set(workstations.filter(w=>w.enabled!==false).map(w=>w.id));
    return groups.filter(group=>member(group,seat)).map(group=>({

@@ -13,8 +13,8 @@ jobs:
       - name: Test gateway
         working-directory: local-server
         run: |
-          npm install --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           $tests = @(Get-ChildItem -File *.test.mjs | ForEach-Object { $_.FullName })
           node --test --test-concurrency=1 @tests
           if ($LASTEXITCODE -ne 0) { throw 'Gateway tests failed' }
@@ -43,7 +43,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Invalid approved licensing authority' }
           } else { Write-Host 'Development build: no approved licensing authority bundled.' }
           Push-Location windows/stage/local-server
-          npm install --omit=dev --no-audit --no-fund
+          npm ci --omit=dev --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
           Pop-Location
           Copy-Item extension windows/stage/extension -Recurse
@@ -141,3 +141,4 @@ jobs:
           name: call-bridge-windows-x64
           path: windows/output/*.exe
           if-no-files-found: error
+

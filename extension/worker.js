@@ -17,6 +17,13 @@ function finishChat(id,result){
  pendingChat.delete(id);clearTimeout(pending.timer);pending.reply(result);
 }
 function failChat(ws){for(const [id,p] of pendingChat)if(p.ws===ws)finishChat(id,{ok:false,error:'Отправка не подтверждена шлюзом. Проверьте историю перед повтором.'});}
+function requestChat(message,reply,timeout,timeoutError,metadata={}){
+ const ws=socket,requestId=crypto.randomUUID();
+ const timer=setTimeout(()=>finishChat(requestId,{ok:false,error:timeoutError}),timeout);
+ pendingChat.set(requestId,{ws,timer,reply,...metadata});
+ try{ws.send(JSON.stringify({...message,requestId}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
+ return true;
+}
 const enqueue=fn=>{queue=queue.catch(()=>{}).then(fn);return queue;};
 async function openChatWindow(){
  const {chatWindowId}=await chrome.storage.session.get('chatWindowId');
@@ -48,7 +55,7 @@ async function connect(){
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
   const state={...reconcileUnread(previous,m.messages,m.self,m.peers),scope};
   await chrome.storage.local.set({chatReadState:state});
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatReceipts:[]});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatCards:m.cards===true,chatReceipts:[]});
   confirmIncoming(ws,m.messages,m.self,state);
   return;
  }
@@ -94,7 +101,18 @@ async function connect(){
   await chrome.storage.session.set({chatMessages:chatMessages.map(message=>({...message,...receipts.get(message.id)})),chatReceipts:m.receipts});
   return;
  }
- if(ready&&(m.type==='chat-accepted'||m.type==='chat-group-saved')){if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:true,id:m.id});return;}
+ if(ready&&m.type==='chat-task'&&m.task){
+  const {chatTasks,chatSelf}=await chrome.storage.session.get(['chatTasks','chatSelf']);
+  if(socket!==ws||generation!==epoch||!Array.isArray(chatTasks)||![m.task.to,m.task.from].includes(chatSelf))return;
+  const existing=chatTasks.find(task=>task.id===m.task.id);
+  if(existing&&existing.revision>=m.task.revision)return;
+  await chrome.storage.session.set({chatTasks:[...chatTasks.filter(task=>task.id!==m.task.id),m.task]});
+  if(!existing&&m.task.to===chatSelf){
+   await chrome.notifications.create('chat:task:'+m.task.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое поручение',message:'Откройте раздел «Поручения» в мессенджере.'}).catch(()=>{});
+  }
+  return;
+ }
+ if(ready&&(m.type==='chat-accepted'||m.type==='chat-group-saved'||m.type==='chat-task-saved')){if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:true,id:m.id});return;}
  if(ready&&m.type==='chat-error'){
   const error=String(m.error||'Ошибка отправки');
   if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:false,error});
@@ -121,7 +139,7 @@ async function connect(){
  socket=null;
  enqueue(async()=>{
   if(generation!==epoch||socket)return;
-  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
+  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
  });
  };
  }catch{if(generation===epoch)await chrome.storage.session.set({connected:false,connectionProblem:'transport'});}
@@ -169,31 +187,23 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   const {peer,before,revision}=message;
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   if(typeof peer!=='string'||typeof revision!=='string'||(before!==undefined&&typeof before!=='string')){reply({ok:false,error:'Диалог недоступен'});return;}
-  const ws=socket,requestId=crypto.randomUUID();
-  const timer=setTimeout(()=>finishChat(requestId,{ok:false,error:'Шлюз не ответил на запрос истории'}),8000);
-  pendingChat.set(requestId,{ws,timer,reply,peer,revision});
-  try{ws.send(JSON.stringify({type:'chat-page',requestId,peer,before}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
-  return true;
+  return requestChat({type:'chat-page',peer,before},reply,8000,'Шлюз не ответил на запрос истории',{peer,revision});
  }
  if(message?.type==='chat-group-save'){
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   const {id,name,members}=message;
   if(typeof name!=='string'||name.length>80||!Array.isArray(members)||members.length>25||(id!==undefined&&typeof id!=='string')){reply({ok:false,error:'Проверьте название и список коллег'});return;}
-  const ws=socket,requestId=crypto.randomUUID();
-  const timer=setTimeout(()=>finishChat(requestId,{ok:false,error:'Шлюз не подтвердил сохранение группы'}),8000);
-  pendingChat.set(requestId,{ws,timer,reply});
-  try{ws.send(JSON.stringify({type:'chat-group-save',requestId,id,name,members}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
-  return true;
+  return requestChat({type:'chat-group-save',id,name,members},reply,8000,'Шлюз не подтвердил сохранение группы');
+ }
+ if(message?.type==='chat-task-create'||message?.type==='chat-task-update'){
+  if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
+  return requestChat(message,reply,8000,'Шлюз не подтвердил сохранение поручения');
  }
  if(message?.type==='chat-send'){
-  const {to,text}=message;
+  const {to,text,card}=message;
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   if(typeof to!=='string'||typeof text!=='string'||!text.trim()||text.length>2000){reply({ok:false,error:'Проверьте текст сообщения'});return;}
-  const ws=socket,requestId=crypto.randomUUID();
-  const timer=setTimeout(()=>finishChat(requestId,{ok:false,error:'Отправка не подтверждена. Проверьте историю перед повтором.'}),12000);
-  pendingChat.set(requestId,{ws,timer,reply});
-  try{ws.send(JSON.stringify({type:'chat-send',to,text,requestId}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
-  return true;
+  return requestChat({type:'chat-send',to,text,card},reply,12000,'Отправка не подтверждена. Проверьте историю перед повтором.');
  }
  if(message?.type==='retry-connection'){
   connect();
