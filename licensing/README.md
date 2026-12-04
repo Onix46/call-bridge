@@ -25,6 +25,14 @@ periods=0 purchases the difference between current and requested total seats for
 
 ## Import a complete pilot release
 
+From the source checkout, prepare the three archives and their SHA-256 records:
+
+```bash
+php scripts/prepare-pilot-release.php "$SOURCE_SHA" CallBridge-Setup-0.57.0-x64.exe app-debug.apk widget.zip "$AAPT" ./pilot-candidate
+```
+
+`AAPT` is the path to the executable from Android SDK Build Tools. The command checks the checkout SHA, the Windows executable header and version in its filename, the Android application ID and version, and every file in the widget ZIP. The new directory contains three import-ready ZIPs and `candidate.json` for review. Use the original build outputs from the specified commit.
+
 Verify the Windows, Android and widget packages from one commit and approve the SHA-256 and size of each ZIP in `PilotArtifacts.php`. From the deployment checkout, an operator with access to the private package directory can run:
 
 ```bash
