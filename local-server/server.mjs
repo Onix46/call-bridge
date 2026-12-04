@@ -35,6 +35,7 @@ let chatScope=chatPath(storedLicense);
 let chat=localChatStore(chatScope);
 let files=localFileStore(join(dirname(chatPath(storedLicense)),'files'));
 await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
+let attachmentRecovery;
 const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
@@ -215,6 +216,7 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
  if(req.url==='/chat-files'||/^\/chat-files\/[a-f0-9-]{36}$/.test(req.url)){
   if(!req.socket.encrypted&&!development)return reply(403,{});
+  await attachmentRecovery;
   const token=req.headers.authorization?.replace(/^Bearer /,'');
   const seat=authenticate(config.workstations,token);
   if(!seat||!canDeliver(seat.id))return reply(403,{});
@@ -245,13 +247,17 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
      if(!stillAllowed()||!peer())return reply(403,{});
      if(prior){
       if(prior.to!==to||prior.attachment?.name!==safeFileName(name)||prior.uploadDigest!==digest||group&&!history.groupCanRead(prior,seat.id))return reply(409,{error:'Повторная отправка файла недоступна'});
+      const completed=await store.commit(prior.attachment.id);
+      if(!stillAllowed()||!peer())return reply(403,{});
+      if(completed)publishChat(history,prior);
       return reply(200,{id:prior.attachment.id,duplicate:true});
      }
     }
-    const attachment=await store.save({from:seat.id,to,name,bytes,group});
+    const attachment=await store.save({from:seat.id,to,name,bytes,group,pending:true});
     if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
     let message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment,...(requestId?{uploadRequestId:requestId,uploadDigest:digest}:{})};
     try{message=group?await history.appendGroup(message,()=>stillAllowed()&&peer(),enabledSeat):await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
+    await store.commit(attachment.id);
     if(!stillAllowed()||!peer())return reply(403,{});
     publishChat(history,message);
     return reply(201,{id:attachment.id});
@@ -327,6 +333,7 @@ server.on('upgrade',(req,socket,head)=>{
  });
  });
 });
+const gatewayStarted=new Promise(resolve=>server.once('listening',resolve));
 server.listen(8765,bind,()=>{
  console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only'));
  if(secure&&process.env.CALL_BRIDGE_DISCOVERY==='1'){
@@ -366,7 +373,7 @@ function installLicense(settings){
  reportSetup();
  return {activated:true};
 }
-startAdmin(()=>config,next=>{
+const admin=startAdmin(()=>config,next=>{
  const priorPeers=JSON.stringify(chatPeers());
  pairing.invalidate();
  config=next;
@@ -410,6 +417,11 @@ startAdmin(()=>config,next=>{
   if(client.workstation&&client.readyState===WebSocket.OPEN&&canDeliver(client.workstation))client.send(message);
  }
 });
+
+const startupHistory=chat,startupFiles=files;
+attachmentRecovery=Promise.all([gatewayStarted,new Promise(resolve=>admin.once('listening',resolve))])
+ .then(()=>startupFiles.recover(()=>startupHistory.attachmentIds()))
+ .catch(()=>console.warn('Interrupted chat attachments could not be recovered'));
 
 setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();
 

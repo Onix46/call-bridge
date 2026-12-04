@@ -201,6 +201,10 @@ export function localChatStore(path='chat-messages.json') {
    await load();
    return groupMessages.find(message=>message.attachment?.id===id&&groupCanRead(message,seat))??null;
   },
+  async attachmentIds(){
+   await load();
+   return new Set([...messages,...groupMessages].flatMap(message=>message.attachment?.id?[message.attachment.id]:[]));
+  },
   async history(workstation, peer, workstations){
    await load();
    if(!workstations.some(w=>w.id===workstation&&w.enabled!==false))return [];

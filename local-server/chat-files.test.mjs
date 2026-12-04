@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,rm,readdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {localFileStore,safeFileName,MAX_FILE_BYTES} from './chat-files.mjs';
@@ -36,5 +36,28 @@ test('invalid or oversized uploads do not create files',async()=>{
   await assert.rejects(store.save({from:'one',to:'two',name:'../a',bytes:Buffer.from('x')}));
   assert.deepEqual(await readdir(root),[]);
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('recovery publishes recorded attachments and removes only interrupted writes',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'cb-files-recover-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=localFileStore(root);
+ const payload={from:'one',to:'two',name:'test.txt',bytes:Buffer.from('local file')};
+ const existing=await store.save(payload);
+ await writeFile(join(root,existing.id+'.pending'),'stale marker');
+ const recorded=await store.save({...payload,pending:true});
+ const abandoned=await store.save({...payload,pending:true});
+ assert.equal(await store.get(recorded.id,'two'),null);
+ assert.equal(await store.get(abandoned.id,'two'),null);
+
+ const reopened=localFileStore(root);
+ await assert.rejects(reopened.recover(()=>{throw Error('History unavailable');}));
+ assert.equal((await readdir(root)).includes(abandoned.id),true);
+ await reopened.recover(()=>new Set([recorded.id]));
+ assert.deepEqual((await reopened.get(recorded.id,'two')).bytes,payload.bytes);
+ assert.deepEqual((await reopened.get(existing.id,'two')).bytes,payload.bytes);
+ assert.equal(await reopened.get(abandoned.id,'two'),null);
+ assert.deepEqual((await readdir(root)).sort(),[existing.id,existing.id+'.json',recorded.id,recorded.id+'.json'].sort());
+ assert.equal(await reopened.commit(recorded.id),false);
 });
 

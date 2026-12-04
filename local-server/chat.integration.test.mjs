@@ -8,7 +8,38 @@ import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import WebSocket from 'ws';
+import {localFileStore} from './chat-files.mjs';
+import {localChatStore} from './chat.mjs';
 const wait=async(fn,ms=5000)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Chat timeout');};
+test('gateway startup recovers a recorded attachment and clears an interrupted upload',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'cb-chat-files-boot-'));
+ const token='a'.repeat(64),other='b'.repeat(64);
+ await writeFile(join(dir,'local-config.json'),JSON.stringify({
+  phones:[],workstations:[{id:'one',token},{id:'two',token:other}],routes:[]
+ }));
+ const storage=join(dir,'chat-data','unactivated');
+ const store=localFileStore(join(storage,'files'));
+ const payload={from:'one',to:'two',name:'local.txt',bytes:Buffer.from('recorded bytes'),pending:true};
+ const attachment=await store.save(payload);
+ const interrupted=await store.save(payload);
+ await localChatStore(join(storage,'messages.json')).append({id:randomUUID(),from:'one',to:'two',text:'',time:Date.now(),attachment});
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
+  cwd:dir,env:{...process.env,CALL_BRIDGE_UNSAFE_TEST_ONLY:'1',CALL_BRIDGE_BIND:'127.0.0.1',CALL_BRIDGE_TLS_CERT:'',CALL_BRIDGE_TLS_KEY:''},
+  stdio:['ignore','pipe','pipe']
+ });
+ t.after(async()=>{
+  if(child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();await exited;}
+  await rm(dir,{recursive:true,force:true});
+ });
+ let output='';child.stdout.on('data',data=>{output+=data;});
+ await wait(()=>output.includes('Local gateway port 8765')&&output.includes('127.0.0.1:8766/#'));
+ const download=id=>fetch('http://127.0.0.1:8765/chat-files/'+id,{headers:{Authorization:'Bearer '+other}});
+ const recovered=await download(attachment.id);
+ assert.equal(recovered.status,200);
+ assert.equal(await recovered.text(),'recorded bytes');
+ assert.equal((await download(interrupted.id)).status,404);
+ await assert.rejects(store.commit(interrupted.id),{code:'ENOENT'});
+});
 test('two authenticated workstations exchange durable local private messages',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-direct-chat-'));
  const w=(id,char,enabled=true)=>({id,name:id,token:char.repeat(64),enabled});

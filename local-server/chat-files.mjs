@@ -11,9 +11,33 @@ export function safeFileName(name){
 }
 export function localFileStore(root){
  let queue=Promise.resolve();
+ const enqueue=run=>{
+  const job=queue.then(run);
+  queue=job.catch(()=>{});
+  return job;
+ };
+ async function commit(id){
+  if(!uuid.test(id))throw Error('Invalid attachment ID');
+  const path=join(root,id);
+  const data=await stat(path);
+  if(!data.isFile()||data.size<1||data.size>MAX_FILE_BYTES)throw Error('Invalid attachment data');
+  try{
+   await rename(path+'.pending',path+'.json');
+   return true;
+  }catch(error){
+   if(error.code!=='ENOENT')throw error;
+   await stat(path+'.json');
+   return false;
+  }
+ }
+ async function remove(id){
+  if(!uuid.test(id))return;
+  const path=join(root,id);
+  for(const suffix of ['', '.tmp', '.json', '.pending'])await rm(path+suffix,{force:true});
+ }
  return {
-  save({from,to,name,bytes,group=false}){
-   const job=queue.then(async()=>{
+  save({from,to,name,bytes,group=false,pending=false}){
+   return enqueue(async()=>{
     if(!safeFileName(name)||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>MAX_FILE_BYTES)throw Error('Invalid attachment');
     await mkdir(root,{recursive:true,mode:0o700});
     let total=0;
@@ -22,14 +46,35 @@ export function localFileStore(root){
     const id=randomUUID(),path=join(root,id),tmp=path+'.tmp';
     const meta={id,from,to,name:safeFileName(name),size:bytes.length,time:Date.now(),...(group?{group:true}:{})};
     try{
+     await writeFile(path+'.pending',JSON.stringify(meta),{flag:'wx',mode:0o600});
      await writeFile(tmp,bytes,{flag:'wx',mode:0o600});
      await rename(tmp,path);
-     await writeFile(path+'.json',JSON.stringify(meta),{flag:'wx',mode:0o600});
+     if(!pending)await commit(id);
      return meta;
-    }catch(error){await rm(path,{force:true}).catch(()=>{});await rm(path+'.json',{force:true}).catch(()=>{});throw error;}
+    }catch(error){await remove(id).catch(()=>{});throw error;}
     finally{await rm(tmp,{force:true}).catch(()=>{});}
    });
-   queue=job.catch(()=>{});return job;
+  },
+  commit,
+  remove,
+  recover(getReferences){
+   return enqueue(async()=>{
+    let entries;
+    try{entries=await readdir(root);}catch(error){if(error.code==='ENOENT')return;throw error;}
+    const pending=entries.filter(name=>name.endsWith('.pending')).map(name=>name.slice(0,-8)).filter(id=>uuid.test(id));
+    if(!pending.length)return;
+    const references=await getReferences();
+    const stored=new Set(entries);
+    let failure;
+    for(const id of pending){
+     try{
+      if(stored.has(id+'.json'))await rm(join(root,id+'.pending'),{force:true});
+      else if(references.has(id))await commit(id);
+      else await remove(id);
+     }catch(error){failure??=error;}
+    }
+    if(failure)throw failure;
+   });
   },
   async get(id,seat,canReadGroup=()=>false){
    if(typeof id!=='string'||!uuid.test(id))return null;
@@ -40,8 +85,7 @@ export function localFileStore(root){
     if(bytes.length!==meta.size||bytes.length>MAX_FILE_BYTES)return null;
     return {meta,bytes};
    }catch(error){if(error.code==='ENOENT')return null;throw error;}
-  },
-  async remove(id){if(!uuid.test(id))return;await rm(join(root,id),{force:true});await rm(join(root,id+'.json'),{force:true});}
+  }
  };
 }
 
