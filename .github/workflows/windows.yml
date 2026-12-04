@@ -4,9 +4,11 @@ on:
 jobs:
   package:
     runs-on: [self-hosted, windows, x64, callbridge-build]
+    env:
+      PSExecutionPolicyPreference: RemoteSigned
     defaults:
       run:
-        shell: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: powershell
     steps:
       - name: Check Windows runner prerequisites
         shell: cmd
@@ -31,13 +33,13 @@ jobs:
           node --test --test-concurrency=1 @tests
           if ($LASTEXITCODE -ne 0) { throw 'Gateway tests failed' }
       - name: Build installer
-        shell: pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Install Inno Setup 6 on the Windows runner before starting this workflow.' }
           ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
       - name: Check network preparation script syntax
-        shell: pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: pwsh
         run: |
           $tokens = $null; $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/Prepare-Network.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
@@ -45,7 +47,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/Network-Settings.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
           if ($errors.Count) { throw ($errors | Out-String) }
       - name: Check wizard scripts
-        shell: pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: pwsh
         run: |
           foreach ($script in @('windows/Network-Wizard.ps1','windows/New-LocalCertificate.ps1')) {
             $tokens=$null; $errors=$null
@@ -53,7 +55,7 @@ jobs:
             if ($errors.Count) { throw ($errors | Out-String) }
           }
       - name: Check Windows firewall diagnostics
-        shell: pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: pwsh
         run: |
           $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
           $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -81,7 +83,7 @@ jobs:
             throw 'Call Bridge did not select the expected local addresses from both Windows profiles'
           }
       - name: Verify installation and the tray launcher
-        shell: pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File {0}
+        shell: pwsh
         run: |
           $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
           if ($setup.Count -ne 1) { throw 'Expected one installer' }
