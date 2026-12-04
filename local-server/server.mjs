@@ -3,7 +3,7 @@ import {discoveryRecord} from './discovery.mjs';
 import {deviceActivation} from './device-activation.mjs';
 import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import {clientDirectory} from './clients.mjs';
@@ -139,6 +139,8 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
    try{name=decodeURIComponent(req.headers['x-file-name']||'');to=decodeURIComponent(req.headers['x-chat-to']||'');}catch{return reply(400,{});}
    const peer=()=>config.workstations.some(w=>w.id===to&&w.id!==seat.id&&w.enabled!==false);
    if(!safeFileName(name)||!peer()||req.headers['content-type']!=='application/octet-stream')return reply(400,{});
+   const requestId=req.headers['x-upload-id'];
+   if(requestId!==undefined&&(typeof requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId)))return reply(400,{});
    if(Number(req.headers['content-length'])>MAX_FILE_BYTES)return reply(413,{});
    if(fileTransfers.size>=MAX_CONCURRENT_TRANSFERS||fileTransfers.has(seat.id))return reply(429,{error:'Повторите передачу позже'});
    fileTransfers.add(seat.id);
@@ -146,9 +148,19 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
    try{
     for await(const part of req){size+=part.length;if(size>MAX_FILE_BYTES){reply(413,{});return;}parts.push(part);}
     if(!size||!stillAllowed()||!peer())return reply(403,{});
-    const attachment=await store.save({from:seat.id,to,name,bytes:Buffer.concat(parts)});
+    const bytes=Buffer.concat(parts);
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    if(requestId){
+     const prior=await history.findUpload(seat.id,requestId);
+     if(!stillAllowed()||!peer())return reply(403,{});
+     if(prior){
+      if(prior.to!==to||prior.attachment?.name!==safeFileName(name)||prior.uploadDigest!==digest)return reply(409,{error:'Идентификатор уже использован для другого файла'});
+      return reply(200,{id:prior.attachment.id,duplicate:true});
+     }
+    }
+    const attachment=await store.save({from:seat.id,to,name,bytes});
     if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
-    const message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment};
+    const message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment,...(requestId?{uploadRequestId:requestId,uploadDigest:digest}:{})};
     try{await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
     if(!stillAllowed()||!peer())return reply(403,{});
     for(const target of sockets.clients)if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
