@@ -1,20 +1,6 @@
 name: Windows prototype package
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'windows/**'
-      - 'scripts/bundle-authority.mjs'
-      - 'local-server/**'
-      - 'extension/**'
-      - '.github/workflows/windows.yml'
-  push:
-    paths:
-      - 'windows/**'
-      - 'scripts/bundle-authority.mjs'
-      - 'local-server/**'
-      - 'extension/**'
-      - '.github/workflows/windows.yml'
 jobs:
   package:
     runs-on: windows-latest
