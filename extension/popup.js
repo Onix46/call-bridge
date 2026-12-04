@@ -464,9 +464,11 @@ async function renderChat(){
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  if(!chatWindow)return;
  showTasks(chatTasks,chatSelf,chatPeers);
+ const unreadCounts=new Map();
+ for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
  const select=el('chatPeer'),previous=select.value;
  select.replaceChildren(...chatPeers.map(peer=>{
-  const count=chatUnread.filter(m=>m.from===peer.id).length;
+  const count=unreadCounts.get(peer.id);
   const option=node('option',peer.name+(count?' ('+count+')':''));option.value=peer.id;return option;
  }));
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
@@ -487,7 +489,7 @@ async function renderChat(){
   const button=node('button',undefined,'chat-peer');button.type='button';
   button.setAttribute('aria-pressed',String(p.id===peer));
   button.append(node('span',p.group?p.name+' · группа':p.name));
-  const count=chatUnread.filter(m=>m.from===p.id).length;
+  const count=unreadCounts.get(p.id);
   if(count)button.append(node('span',String(count),'chat-peer-count'));
   button.onclick=()=>{select.value=p.id;renderChat().catch(()=>{});};
   return button;

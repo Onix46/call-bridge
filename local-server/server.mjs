@@ -66,14 +66,15 @@ function publishChat(history,message){
 async function chatHistory(client){
  const history=chat;
  const revision=history.groupRevision();
- let messages=[],error=false;
- try{messages=await history.history(client.workstation,undefined,config.workstations);}
+ let messages=[],unread,error=false;
+ try{({messages,unread}=await history.snapshot(client.workstation,config.workstations));}
  catch{error=true;}
  if(history!==chat||revision!==history.groupRevision())return;
  const allowed=new Set(chatPeers().map(w=>w.id));
  messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
  const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
- sendChat(client,{type:'chat-history',peers,messages,self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),cards:true});
+ const visiblePeers=new Set(peers.map(peer=>peer.id));
+ sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),cards:true});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){

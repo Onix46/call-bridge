@@ -53,10 +53,16 @@ async function connect(){
   if(socket!==ws||generation!==epoch)return;
   const scope=m.scope??'legacy';
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
-  const state={...reconcileUnread(previous,m.messages,m.self,m.peers),scope};
+  const state={...reconcileUnread(previous,m.messages,m.self,m.peers,m.unread),scope};
   await chrome.storage.local.set({chatReadState:state});
   await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatCards:m.cards===true,chatReceipts:[]});
   confirmIncoming(ws,m.messages,m.self,state);
+  if(Array.isArray(m.unread)){
+   const recent=new Set(m.messages.map(message=>message.id));
+   const read=new Set(state.read);
+   const awaiting=m.unread.filter(item=>read.has(item?.id)&&!recent.has(item.id)).map(item=>item.id);
+   for(let start=0;start<awaiting.length;start+=100)sendReceipts(ws,awaiting.slice(start,start+100),true);
+  }
   return;
  }
  if(ready&&m.type==='chat-message'&&m.message){

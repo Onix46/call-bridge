@@ -115,6 +115,17 @@ export function localChatStore(path='chat-messages.json') {
   const receipts=Object.values(groupReceipts??{});
   return {...visible,recipientCount:audience.length-1,deliveredCount:receipts.filter(r=>r.deliveredAt).length,readCount:receipts.filter(r=>r.readAt).length};
  }
+ function accessible(workstation,peer,workstations){
+  const enabled=new Set(workstations.filter(w=>w.enabled!==false).map(w=>w.id));
+  if(!enabled.has(workstation)||peer!==undefined&&(!enabled.has(peer)||peer===workstation))return [];
+  const direct=messages.filter(m=>(m.from===workstation||m.to===workstation)&&
+   (peer===undefined||m.from===peer||m.to===peer)&&enabled.has(m.from===workstation?m.to:m.from));
+  return peer===undefined?[...direct,...groupMessages.filter(m=>groupCanRead(m,workstation))]:direct;
+ }
+ function recent(visible,workstation,combined){
+  const ordered=combined?visible.sort((a,b)=>a.time-b.time):visible;
+  return ordered.slice(-MAX_CHAT_HISTORY).map(m=>view(m,workstation));
+ }
  return {
   async load(){await load();},
   view,
@@ -207,13 +218,19 @@ export function localChatStore(path='chat-messages.json') {
   },
   async history(workstation, peer, workstations){
    await load();
-   if(!workstations.some(w=>w.id===workstation&&w.enabled!==false))return [];
-   if(peer!==undefined&&(!workstations.some(w=>w.id===peer&&w.enabled!==false)||peer===workstation))return [];
-   const direct=messages.filter(m=>(m.from===workstation||m.to===workstation)&&
-    (peer===undefined||m.from===peer||m.to===peer)&&
-    workstations.some(w=>w.id===(m.from===workstation?m.to:m.from)&&w.enabled!==false));
-   const chat=peer===undefined?[...direct,...groupMessages.filter(m=>groupCanRead(m,workstation))].sort((a,b)=>a.time-b.time):direct;
-   return chat.slice(-MAX_CHAT_HISTORY).map(m=>view(m,workstation));
+   return recent(accessible(workstation,peer,workstations),workstation,peer===undefined);
+  },
+  async snapshot(workstation,workstations){
+   await load();
+   const visible=accessible(workstation,undefined,workstations);
+   const unread=[];
+   for(const message of visible){
+    if(message.from===workstation)continue;
+    const grant=message.group?member(lookup(message.to),workstation)?.grant:null;
+    const readAt=grant?message.groupReceipts?.[grant]?.readAt:message.readAt;
+    if(!readAt)unread.push({id:message.id,from:message.group?message.to:message.from});
+   }
+   return {messages:recent(visible,workstation,true),unread};
   },
   async page(workstation,peer,before){
    await load();

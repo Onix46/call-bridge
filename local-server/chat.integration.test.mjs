@@ -13,16 +13,18 @@ import {localChatStore} from './chat.mjs';
 const wait=async(fn,ms=5000)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Chat timeout');};
 test('gateway startup recovers a recorded attachment and clears an interrupted upload',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-chat-files-boot-'));
- const token='a'.repeat(64),other='b'.repeat(64);
+ const token='a'.repeat(64),other='b'.repeat(64),busy='c'.repeat(64);
  await writeFile(join(dir,'local-config.json'),JSON.stringify({
-  phones:[],workstations:[{id:'one',token},{id:'two',token:other}],routes:[]
+  phones:[],workstations:[{id:'one',token},{id:'two',token:other},{id:'busy',token:busy}],routes:[]
  }));
  const storage=join(dir,'chat-data','unactivated');
  const store=localFileStore(join(storage,'files'));
  const payload={from:'one',to:'two',name:'local.txt',bytes:Buffer.from('recorded bytes'),pending:true};
  const attachment=await store.save(payload);
  const interrupted=await store.save(payload);
- await localChatStore(join(storage,'messages.json')).append({id:randomUUID(),from:'one',to:'two',text:'',time:Date.now(),attachment});
+ const message={id:randomUUID(),from:'one',to:'two',text:'',time:1,attachment};
+ const newer=Array.from({length:105},(_,i)=>({id:randomUUID(),from:'two',to:'busy',text:'recent',time:i+2}));
+ await writeFile(join(storage,'messages.json'),JSON.stringify([message,...newer]));
  const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
   cwd:dir,env:{...process.env,CALL_BRIDGE_UNSAFE_TEST_ONLY:'1',CALL_BRIDGE_BIND:'127.0.0.1',CALL_BRIDGE_TLS_CERT:'',CALL_BRIDGE_TLS_KEY:''},
   stdio:['ignore','pipe','pipe']
@@ -39,6 +41,17 @@ test('gateway startup recovers a recorded attachment and clears an interrupted u
  assert.equal(await recovered.text(),'recorded bytes');
  assert.equal((await download(interrupted.id)).status,404);
  await assert.rejects(store.commit(interrupted.id),{code:'ENOENT'});
+ const socket=new WebSocket('ws://127.0.0.1:8765/ws');
+ t.after(()=>socket.terminate());
+ const frames=[];socket.on('message',raw=>frames.push(JSON.parse(raw.toString())));
+ await once(socket,'open');
+ socket.send(other);
+ await wait(()=>frames.some(frame=>frame.type==='chat-history'));
+ const snapshot=frames.find(frame=>frame.type==='chat-history');
+ assert.equal(snapshot.messages.length,100);
+ assert.equal(snapshot.messages.some(item=>item.id===message.id),false);
+ assert.deepEqual(snapshot.unread,[{id:message.id,from:'one'}]);
+ socket.terminate();
 });
 test('two authenticated workstations exchange durable local private messages',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-direct-chat-'));

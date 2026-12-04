@@ -23,3 +23,18 @@ test('keeps unread messages outside the recent window and applies gateway read s
  assert.deepEqual(reconcileUnread(previous,snapshot,'self',peers).unread,[{id:'b',from:'two'}]);
  assert.deepEqual(reconcileUnread(previous,snapshot,'self',[{id:'one'}]).unread,[]);
 });
+
+test('recovers unread metadata even when the preview does not include that dialog',()=>{
+ const previous={read:['already-read'],unread:[{id:'expired',from:'one'}]};
+ const peers=[{id:'one'},{id:'group:team'}];
+ const snapshot=[
+  {id:'older',from:'one'},
+  {id:'group-message',from:'group:team'},
+  {id:'already-read',from:'one'},
+  {id:'removed',from:'revoked'}
+ ];
+ const restored=reconcileUnread(previous,[],'self',peers,snapshot);
+ assert.deepEqual(restored.unread,snapshot.slice(0,2));
+ assert.deepEqual(restored.read,['already-read']);
+ assert.deepEqual(reconcileUnread(restored,[],'self',peers,[]).unread,[]);
+});

@@ -86,6 +86,10 @@ test('group membership, receipts and tasks survive reopening the local store',as
  assert.equal(reopened.groupsFor('two',seats)[0].id,group.id);
  assert.deepEqual(reopened.groupsFor('off',seats),[]);
  assert.equal((await reopened.page('one',group.id)).messages[0].readCount,1);
+ assert.deepEqual((await reopened.snapshot('two',seats)).unread,[{id:direct.id,from:'one'}]);
+ const later={...message,id:randomUUID()};
+ await reopened.appendGroup(later,()=>true,allowed);
+ assert.deepEqual((await reopened.snapshot('two',seats)).unread,[{id:direct.id,from:'one'},{id:later.id,from:group.id}]);
  assert.deepEqual((await reopened.page('off',group.id)).messages,[]);
  assert.equal(reopened.tasksFor('two')[0].status,'done');
  assert.deepEqual(reopened.tasksFor('off'),[]);
