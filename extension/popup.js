@@ -2,6 +2,8 @@ import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
 let windowMode=location.hash==='#call-window-mini'?'mini':'full';
+const chatWindow=location.hash==='#chat-window';
+if(chatWindow){document.body.classList.add('chat-window');document.title='Call Bridge · Сообщения';}
 const callWindow=location.hash==='#call-window'||location.hash==='#call-window-mini';
 function updateWindowMode(){
  document.body.classList.toggle('mini-window',windowMode==='mini');
@@ -42,6 +44,10 @@ el('openCallWindow').onclick=async()=>{
   const result=await chrome.runtime.sendMessage({type:'open-call-window'});
   if(!result?.ok)throw Error();
  }catch{msg('Не удалось открыть окно звонков.');}
+};
+el('openChatWindow').onclick=async()=>{
+ try{const result=await chrome.runtime.sendMessage({type:'open-chat-window'});if(!result?.ok)throw Error();}
+ catch{msg('Не удалось открыть переписку.');}
 };
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 async function screen(){
@@ -86,7 +92,7 @@ el('useInvite').onclick=()=>pair(true);
 el('save').onclick=()=>pair(false);
 el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
 el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token','callDisplay']);await chrome.storage.session.remove(['connected','connectionProblem','calls','clientFields']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
-el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
+el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).filter(id=>!id.startsWith('chat:')).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
 function callField({id,label,value}){
  const isNumber=id==='phone';
  const row=node('div',undefined,'call-field');
@@ -229,13 +235,17 @@ el('sendChatFile').onclick=async()=>{
 };
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatError}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[]}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread']);
+ el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
+ if(!chatWindow)return;
  const select=el('chatPeer'),previous=select.value;
  select.replaceChildren(...chatPeers.map(peer=>{
-  const option=node('option',peer.name);option.value=peer.id;return option;
+  const count=chatUnread.filter(m=>m.from===peer.id).length;
+  const option=node('option',peer.name+(count?' ('+count+')':''));option.value=peer.id;return option;
  }));
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
  const peer=select.value;
+ if(peer&&document.hasFocus()&&document.visibilityState==='visible'&&chatUnread.some(m=>m.from===peer))chrome.runtime.sendMessage({type:'chat-read',peer}).catch(()=>{});
  el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
   if(m.attachment){
@@ -252,6 +262,8 @@ async function renderChat(){
  el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
 el('chatPeer').onchange=()=>renderChat().catch(()=>{});
+window.addEventListener('focus',()=>renderChat().catch(()=>{}));
+document.addEventListener('visibilitychange',()=>renderChat().catch(()=>{}));
 el('chatForm').onsubmit=async event=>{
  event.preventDefault();
  const to=el('chatPeer').value,text=el('chatText').value.trim();
@@ -266,7 +278,7 @@ el('chatForm').onsubmit=async event=>{
 };
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
- if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError))renderChat().catch(()=>{});
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread))renderChat().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }
