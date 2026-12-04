@@ -97,4 +97,51 @@ test('two authenticated workstations exchange durable local private messages',as
  assert.equal(after.frames.find(m=>m.type==='chat-history').messages.at(-1).attachment.id,id);
  assert.equal(after.frames.find(m=>m.type==='chat-history').messages.filter(m=>m.attachment?.id===id).length,1);
 
+ async function saveGroup(client,name,members,groupId,type='chat-group-saved'){
+  const requestId=randomUUID();
+  send(client,{type:'chat-group-save',name,members,id:groupId,requestId});
+  await wait(()=>client.frames.some(m=>m.type===type&&m.requestId===requestId));
+  return client.frames.find(m=>m.type===type&&m.requestId===requestId);
+ }
+ await saveGroup(a,'Invalid',[disabled.id],undefined,'chat-error');
+ const group=(await saveGroup(a,'Рабочие файлы',['two'])).id;
+ assert.match(group,/^group:/);
+ const groupPeer=client=>client.frames.filter(m=>m.type==='chat-history').at(-1).peers.find(peer=>peer.id===group);
+ assert.deepEqual(groupPeer(a),{id:group,name:'Рабочие файлы',group:true,editable:true,members:['one','two']});
+ assert.equal(groupPeer(after).editable,false);
+ assert.equal(groupPeer(outsider),undefined);
+ await page(outsider,group,undefined,'chat-error');
+ await saveGroup(after,'Unauthorized',['one','third'],group,'chat-error');
+
+ const groupRequest=randomUUID();
+ send(a,{type:'chat-send',to:group,text:'Text for group',requestId:groupRequest});
+ await wait(()=>after.frames.some(m=>m.type==='chat-message'&&m.message.group===true));
+ const groupText=after.frames.find(m=>m.type==='chat-message'&&m.message.group===true).message;
+ assert.equal(groupText.audience,undefined);
+ assert.equal(groupText.text,'Text for group');
+ assert.equal(outsider.frames.some(m=>m.type==='chat-message'&&m.message.to===group),false);
+ send(after,{type:'chat-receipt',ids:[groupText.id],read:true});
+ await wait(()=>a.frames.some(m=>m.type==='chat-receipts'&&m.receipts.some(receipt=>receipt.id===groupText.id&&receipt.readCount===1)));
+
+ const groupUpload=await upload(one.token,group,'Файл группы.txt','corporate bytes',randomUUID());
+ assert.equal(groupUpload.status,201);
+ const {id:groupFile}=await groupUpload.json();
+ assert.equal((await download(groupFile,two.token)).status,200);
+ assert.equal((await download(groupFile,third.token)).status,404);
+ await saveGroup(a,'Рабочие файлы',['two','third'],group);
+ assert.deepEqual((await page(outsider,group)).messages,[]);
+ assert.equal((await download(groupFile,third.token)).status,404);
+ const newFileUpload=await upload(one.token,group,'Файл для всех.txt','new bytes',randomUUID());
+ assert.equal(newFileUpload.status,201);
+ const {id:newFile}=await newFileUpload.json();
+ assert.equal((await download(newFile,third.token)).status,200);
+ await saveGroup(a,'Рабочие файлы',['third'],group);
+ assert.equal(groupPeer(after),undefined);
+ assert.equal((await download(groupFile,two.token)).status,404);
+ assert.equal((await download(newFile,two.token)).status,404);
+ await page(after,group,undefined,'chat-error');
+ await saveGroup(a,'Рабочие файлы',['third','two'],group);
+ assert.deepEqual((await page(after,group)).messages,[]);
+ assert.equal((await download(newFile,two.token)).status,404);
 });
+

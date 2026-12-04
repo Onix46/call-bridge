@@ -236,12 +236,64 @@ el('sendChatFile').onclick=async()=>{
 let dialog=null;
 let renderedDialog=null;
 let visibleChatIds=[];
+let groupEditor=null;
+let requestedGroup;
+function closeGroupEditor(){
+ groupEditor=null;
+ el('chatGroupForm').hidden=true;
+ el('chatGroupName').value='';
+ el('chatGroupMembers').replaceChildren(node('legend','Участники'));
+ el('chatGroupStatus').textContent='';
+}
+async function openGroupEditor(id){
+ const {chatPeers=[],chatGroups,connected}=await chrome.storage.session.get(['chatPeers','chatGroups','connected']);
+ if(!chatGroups||!connected)return;
+ const group=chatPeers.find(peer=>peer.id===id&&peer.editable);
+ if(id&&!group)return;
+ closeGroupEditor();
+ groupEditor={id};
+ el('chatGroupName').value=group?.name??'';
+ const selected=new Set(group?.members??[]);
+ for(const peer of chatPeers.filter(peer=>!peer.group)){
+  const label=node('label');
+  const input=node('input');input.type='checkbox';input.value=peer.id;input.checked=selected.has(peer.id);
+  label.append(input,node('span',peer.name));
+  el('chatGroupMembers').append(label);
+ }
+ el('chatGroupForm').hidden=false;
+ el('chatGroupName').focus();
+}
+el('newChatGroup').onclick=()=>openGroupEditor().catch(()=>{});
+el('editChatGroup').onclick=()=>openGroupEditor(el('chatPeer').value).catch(()=>{});
+el('cancelChatGroup').onclick=closeGroupEditor;
+el('chatGroupForm').onsubmit=async event=>{
+ event.preventDefault();
+ const editor=groupEditor;
+ if(!editor)return;
+ const name=el('chatGroupName').value.trim();
+ const members=[...el('chatGroupMembers').querySelectorAll('input:checked')].map(input=>input.value);
+ const button=el('chatGroupForm').querySelector('[type=submit]');
+ if(!name||!members.length||members.length>24){el('chatGroupStatus').textContent='Укажите название и выберите от 1 до 24 коллег.';return;}
+ button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-group-save',id:editor.id,name,members});
+  if(editor!==groupEditor)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось сохранить группу');
+  requestedGroup=result.id;
+  closeGroupEditor();
+  await renderChat();
+ }catch(error){if(editor===groupEditor)el('chatGroupStatus').textContent=error.message;}
+ finally{button.disabled=false;}
+};
 function markVisibleChat(){
  if(!dialog||dialog!==renderedDialog||!document.hasFocus()||document.visibilityState!=='visible')return;
  const bounds=el('chatMessages').getBoundingClientRect();
+ const top=Math.max(0,bounds.top);
+ const bottom=Math.min(window.innerHeight,bounds.bottom);
+ if(top>=bottom)return;
  const ids=visibleChatIds.filter(({item})=>{
   const row=item.getBoundingClientRect();
-  return row.bottom>bounds.top&&row.top<bounds.bottom;
+  return row.bottom>top&&row.top<bottom;
  }).map(({id})=>id);
  if(ids.length)chrome.runtime.sendMessage({type:'chat-read',peer:dialog.peer,revision:dialog.revision,ids:ids.slice(0,100)}).catch(()=>{});
 }
@@ -267,7 +319,7 @@ async function loadDialog(target){
 }
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[],chatRevision,chatPaging}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread','chatRevision','chatPaging']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread','chatRevision','chatPaging','chatGroups']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  if(!chatWindow)return;
  const select=el('chatPeer'),previous=select.value;
@@ -276,7 +328,12 @@ async function renderChat(){
   const option=node('option',peer.name+(count?' ('+count+')':''));option.value=peer.id;return option;
  }));
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
+ if(requestedGroup&&chatPeers.some(peer=>peer.id===requestedGroup)){select.value=requestedGroup;requestedGroup=undefined;}
  const peer=select.value;
+ const selectedPeer=chatPeers.find(item=>item.id===peer);
+ el('newChatGroup').hidden=!chatGroups||!chatPeers.some(item=>!item.group);
+ el('editChatGroup').hidden=!selectedPeer?.editable;
+ if(groupEditor&&(!chatGroups||groupEditor.id&&!chatPeers.some(item=>item.id===groupEditor.id&&item.editable)))closeGroupEditor();
  if(!peer||!chatRevision)dialog=null;
  else if(dialog?.peer!==peer||dialog.revision!==chatRevision){
   dialog={peer,revision:chatRevision,messages:[],receipts:new Map(),before:null};
@@ -287,15 +344,15 @@ async function renderChat(){
  el('chatPeerList').replaceChildren(...sorted.filter(p=>p.name.toLocaleLowerCase('ru').includes(search)).map(p=>{
   const button=node('button',undefined,'chat-peer');button.type='button';
   button.setAttribute('aria-pressed',String(p.id===peer));
-  button.append(node('span',p.name));
+  button.append(node('span',p.group?p.name+' · группа':p.name));
   const count=chatUnread.filter(m=>m.from===p.id).length;
   if(count)button.append(node('span',String(count),'chat-peer-count'));
   button.onclick=()=>{select.value=p.id;renderChat().catch(()=>{});};
   return button;
  }));
- el('chatPeerTitle').textContent=chatPeers.find(p=>p.id===peer)?.name||'Выберите коллегу';
+ el('chatPeerTitle').textContent=selectedPeer?.name||'Выберите диалог';
  const messages=new Map();
- const inDialog=message=>(message.from===chatSelf&&message.to===peer)||(message.from===peer&&message.to===chatSelf);
+ const inDialog=message=>message.group?message.to===peer:(message.from===chatSelf&&message.to===peer)||(message.from===peer&&message.to===chatSelf);
  const live=chatMessages.filter(inDialog);
  if(dialog?.loaded){
   const tail=dialog.messages.at(-1);
@@ -306,7 +363,10 @@ async function renderChat(){
  for(const message of dialog?.loaded?dialog.messages:live){
    const prior=messages.get(message.id);
    const receipt=dialog?.receipts.get(message.id);
-   messages.set(message.id,{...prior,...message,deliveredAt:receipt?.deliveredAt??message.deliveredAt??prior?.deliveredAt,readAt:receipt?.readAt??message.readAt??prior?.readAt});
+   messages.set(message.id,{...prior,...message,
+    deliveredAt:receipt?.deliveredAt??message.deliveredAt??prior?.deliveredAt,readAt:receipt?.readAt??message.readAt??prior?.readAt,
+    deliveredCount:Math.max(receipt?.deliveredCount??0,message.deliveredCount??0,prior?.deliveredCount??0),
+    readCount:Math.max(receipt?.readCount??0,message.readCount??0,prior?.readCount??0)});
  }
  const history=el('chatMessages');
  const {scrollHeight,scrollTop,clientHeight}=history;
@@ -315,13 +375,17 @@ async function renderChat(){
  visibleChatIds=[];
  history.replaceChildren(...Array.from(messages.values(),m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
+  if(m.group&&m.from!==chatSelf)item.append(node('strong',chatPeers.find(p=>p.id===m.from)?.name||'Коллега'));
   if(m.attachment){
    const button=node('button','Скачать '+m.attachment.name+' ('+Math.ceil(m.attachment.size/1024)+' КБ)');
    button.type='button';button.onclick=()=>downloadAttachment(m.attachment);item.append(button);
   }else item.append(node('span',m.text));
-  const receipt=m.from===chatSelf?' · '+(m.readAt?'Прочитано':m.deliveredAt?'Доставлено':'Отправлено'):'';
+  let receipt='';
+  if(m.from===chatSelf)receipt=m.group&&m.recipientCount?
+   ' · Доставлено '+m.deliveredCount+'/'+m.recipientCount+' · Прочитано '+m.readCount+'/'+m.recipientCount:
+   ' · '+(m.readAt?'Прочитано':m.deliveredAt?'Доставлено':'Отправлено');
   item.append(node('small',new Date(m.time).toLocaleString()+receipt));
-  if(m.to===chatSelf&&unreadIds.has(m.id))visibleChatIds.push({id:m.id,item});
+  if(m.from!==chatSelf&&unreadIds.has(m.id))visibleChatIds.push({id:m.id,item});
   return item;
  }));
  if(renderedDialog!==dialog||dialog?.initialPage||(!dialog?.prepended&&atBottom))history.scrollTop=history.scrollHeight;
@@ -345,6 +409,7 @@ async function renderChat(){
 }
 el('olderMessages').onclick=()=>{if(dialog)loadDialog(dialog).catch(()=>{});};
 el('chatMessages').addEventListener('scroll',markVisibleChat);
+window.addEventListener('scroll',markVisibleChat);
 el('chatPeer').onchange=()=>renderChat().catch(()=>{});
 el('chatSearch').oninput=()=>renderChat().catch(()=>{});
 window.addEventListener('focus',()=>renderChat().catch(()=>{}));
@@ -408,3 +473,4 @@ el('updateWidget').onclick=async()=>{
   button.disabled=false;
  }
 };
+

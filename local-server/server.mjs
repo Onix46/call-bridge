@@ -10,7 +10,7 @@ import {clientDirectory} from './clients.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
-import {localChatStore,MAX_CHAT_HISTORY,validateChatMessage} from './chat.mjs';
+import {cleanChatText,localChatStore,MAX_CHAT_HISTORY,validateChatMessage} from './chat.mjs';
 import {localFileStore,MAX_FILE_BYTES,safeFileName} from './chat-files.mjs';
 import {dirname,join} from 'node:path';
 import {startAdmin} from './admin.mjs';
@@ -42,7 +42,9 @@ const fileTransfers=new Set();
 const MAX_CONCURRENT_TRANSFERS=4;
 
 function enabledSeats(){return config.workstations.filter(w=>w.enabled!==false);}
+function enabledSeat(id){return config.workstations.some(w=>w.id===id&&w.enabled!==false);}
 function chatPeers(){return enabledSeats().map(({id,name})=>({id,name:name||id}));}
+function isGroup(id){return typeof id==='string'&&id.startsWith('group:');}
 function chatAuthorized(client){
  return client.readyState===WebSocket.OPEN&&client.workstation&&authenticate(config.workstations,client.deviceToken)?.id===client.workstation&&canDeliver(client.workstation);
 }
@@ -50,15 +52,27 @@ function sendChat(client,payload){
  if(chatAuthorized(client))
   client.send(JSON.stringify(payload));
 }
+function publishChat(history,message){
+ if(history!==chat)return;
+ for(const target of sockets.clients){
+  if(!chatAuthorized(target))continue;
+  const seat=target.workstation;
+  if(!message.group&&seat!==message.from&&seat!==message.to)continue;
+  const visible=history.view(message,seat);
+  if(visible)sendChat(target,{type:'chat-message',message:visible});
+ }
+}
 async function chatHistory(client){
  const history=chat;
+ const revision=history.groupRevision();
  let messages=[],error=false;
  try{messages=await history.history(client.workstation,undefined,config.workstations);}
  catch{error=true;}
- if(history!==chat)return;
+ if(history!==chat||revision!==history.groupRevision())return;
  const allowed=new Set(chatPeers().map(w=>w.id));
- messages=messages.filter(m=>allowed.has(m.from)&&allowed.has(m.to));
- sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation,scope:chatScope});
+ messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
+ const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
+ sendChat(client,{type:'chat-history',peers,messages,self:client.workstation,scope:chatScope,groups:true});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
@@ -67,25 +81,43 @@ async function chatMessage(client,raw){
  const requestId=typeof data.requestId==='string'&&/^[a-f0-9-]{36}$/.test(data.requestId)?data.requestId:undefined;
  const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
  const history=chat;
- const peerAllowed=id=>id!==client.workstation&&config.workstations.some(w=>w.id===id&&w.enabled!==false);
- if(data.type==='chat-page'){
-  if(!requestId||!peerAllowed(data.peer)||(data.before!==undefined&&(typeof data.before!=='string'||!/^[a-f0-9-]{36}$/.test(data.before)))){reject('История диалога недоступна');return;}
+ const peerAllowed=id=>id!==client.workstation&&(isGroup(id)?history.hasGroup(id,client.workstation):enabledSeat(id));
+ if(data.type==='chat-group-save'){
+  if(!requestId)return;
   try{
+   const group=await history.saveGroup(data,client.workstation,id=>history===chat&&chatAuthorized(client)&&enabledSeat(id));
+   if(history!==chat)return;
+   for(const target of sockets.clients)if(group.affected.has(target.workstation)&&chatAuthorized(target))await chatHistory(target);
+   sendChat(client,{type:'chat-group-saved',requestId,id:group.id});
+  }catch{reject('Не удалось сохранить группу. Проверьте название и список коллег.');}
+  return;
+ }
+ if(data.type==='chat-page'){
+  if(!requestId||(data.before!==undefined&&(typeof data.before!=='string'||!/^[a-f0-9-]{36}$/.test(data.before)))){reject('История диалога недоступна');return;}
+  try{
+   await history.load();
+   if(history!==chat||!peerAllowed(data.peer)){reject('История диалога недоступна');return;}
+   const revision=history.groupRevision();
    const page=await history.page(client.workstation,data.peer,data.before);
-   if(history===chat&&peerAllowed(data.peer))sendChat(client,{type:'chat-page',requestId,...page});
+   if(history!==chat||!peerAllowed(data.peer)||isGroup(data.peer)&&revision!==history.groupRevision()){reject('История диалога обновилась');return;}
+   sendChat(client,{type:'chat-page',requestId,...page});
   }catch{reject('Не удалось загрузить историю диалога');}
   return;
  }
  if(data.type==='chat-receipt'){
   if(!Array.isArray(data.ids)||!data.ids.length||data.ids.length>MAX_CHAT_HISTORY||data.ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))||typeof data.read!=='boolean')return;
   try{
-   const changed=await history.receipt(client.workstation,data.ids,data.read,from=>history===chat&&chatAuthorized(client)&&peerAllowed(from));
+   const changed=await history.receipt(client.workstation,data.ids,data.read,(from,group)=>history===chat&&chatAuthorized(client)&&(group||peerAllowed(from)));
    if(history!==chat||!chatAuthorized(client))return;
    const bySender=new Map();
-   for(const {id,from,deliveredAt,readAt} of changed){
-    if(!peerAllowed(from))continue;
+   for(const message of changed){
+    const {id,from}=message;
+    if(!enabledSeat(from))continue;
+    const visible=history.view(message,from);
+    if(!visible)continue;
     if(!bySender.has(from))bySender.set(from,[]);
-    bySender.get(from).push({id,deliveredAt,readAt});
+    const {deliveredAt,readAt,deliveredCount,readCount}=visible;
+    bySender.get(from).push({id,deliveredAt,readAt,deliveredCount,readCount});
    }
    for(const target of sockets.clients){
     const receipts=bySender.get(target.workstation);
@@ -95,14 +127,16 @@ async function chatMessage(client,raw){
   return;
  }
  if(data.type!=='chat-send')return;
- const message=validateChatMessage(data,client.workstation,config.workstations);
+ const group=isGroup(data.to);
+ const text=group?cleanChatText(data.text):null;
+ let message=group?(text&&{id:randomUUID(),from:client.workstation,to:data.to,text,time:Date.now()}):validateChatMessage(data,client.workstation,config.workstations);
  if(!message){reject('Недопустимый получатель или сообщение');return;}
- try{await history.append(message);}catch{reject('Не удалось сохранить сообщение');return;}
- if(history!==chat||authenticate(config.workstations,client.deviceToken)?.id!==message.from||!canDeliver(message.from)||!config.workstations.some(w=>w.id===message.to&&w.enabled!==false))return;
+ try{
+  message=group?await history.appendGroup(message,()=>history===chat&&chatAuthorized(client),enabledSeat):await history.append(message);
+ }catch{reject('Не удалось сохранить сообщение');return;}
+ if(history!==chat||!chatAuthorized(client)||!peerAllowed(message.to))return;
  sendChat(client,{type:'chat-accepted',requestId,id:message.id});
- for(const target of sockets.clients){
-  if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
- }
+ publishChat(history,message);
 }
 function recentlySeenPhones() {
  const cutoff=Date.now()-45*60*1000;
@@ -172,7 +206,11 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
   if(req.method==='POST'&&req.url==='/chat-files'){
    let name,to;
    try{name=decodeURIComponent(req.headers['x-file-name']||'');to=decodeURIComponent(req.headers['x-chat-to']||'');}catch{return reply(400,{});}
-   const peer=()=>config.workstations.some(w=>w.id===to&&w.id!==seat.id&&w.enabled!==false);
+   const group=isGroup(to);
+   if(group){try{await history.load();}catch{return reply(503,{});}}
+   const grant=group?history.groupGrant(to,seat.id):null;
+   const peer=()=>group?Boolean(grant&&grant===history.groupGrant(to,seat.id)):to!==seat.id&&enabledSeat(to);
+   if(!stillAllowed())return reply(403,{});
    if(!safeFileName(name)||!peer()||req.headers['content-type']!=='application/octet-stream')return reply(400,{});
    const requestId=req.headers['x-upload-id'];
    if(requestId!==undefined&&(typeof requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId)))return reply(400,{});
@@ -189,24 +227,30 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
      const prior=await history.findUpload(seat.id,requestId);
      if(!stillAllowed()||!peer())return reply(403,{});
      if(prior){
-      if(prior.to!==to||prior.attachment?.name!==safeFileName(name)||prior.uploadDigest!==digest)return reply(409,{error:'Идентификатор уже использован для другого файла'});
+      if(prior.to!==to||prior.attachment?.name!==safeFileName(name)||prior.uploadDigest!==digest||group&&!history.groupCanRead(prior,seat.id))return reply(409,{error:'Повторная отправка файла недоступна'});
       return reply(200,{id:prior.attachment.id,duplicate:true});
      }
     }
-    const attachment=await store.save({from:seat.id,to,name,bytes});
+    const attachment=await store.save({from:seat.id,to,name,bytes,group});
     if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
-    const message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment,...(requestId?{uploadRequestId:requestId,uploadDigest:digest}:{})};
-    try{await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
+    let message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment,...(requestId?{uploadRequestId:requestId,uploadDigest:digest}:{})};
+    try{message=group?await history.appendGroup(message,()=>stillAllowed()&&peer(),enabledSeat):await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
     if(!stillAllowed()||!peer())return reply(403,{});
-    for(const target of sockets.clients)if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
+    publishChat(history,message);
     return reply(201,{id:attachment.id});
    }catch{if(!res.destroyed&&!res.headersSent)return reply(400,{error:'Не удалось сохранить файл'});}
    finally{fileTransfers.delete(seat.id);}
   }
   if(req.method==='GET'&&req.url!=='/chat-files'){
    try{
-    const result=await store.get(req.url.slice('/chat-files/'.length),seat.id);
-    if(!result||!stillAllowed()||!config.workstations.some(w=>w.id===(result.meta.from===seat.id?result.meta.to:result.meta.from)&&w.enabled!==false))return reply(404,{});
+    const id=req.url.slice('/chat-files/'.length);
+    let groupMessage;
+    const result=await store.get(id,seat.id,async()=>{
+     groupMessage=await history.groupAttachment(id,seat.id);
+     return stillAllowed()&&groupMessage;
+    });
+    if(!result||!stillAllowed())return reply(404,{});
+    if(result.meta.group?!history.groupCanRead(groupMessage,seat.id):!enabledSeat(result.meta.from===seat.id?result.meta.to:result.meta.from))return reply(404,{});
     res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length,'Content-Disposition':'attachment; filename="attachment"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
     return res.end(result.bytes);
    }catch{return reply(404,{});}
@@ -362,3 +406,4 @@ setInterval(()=>{
   client.ping();
  }
 },30000).unref();
+

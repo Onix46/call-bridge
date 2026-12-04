@@ -11,7 +11,7 @@ export function safeFileName(name){
 export function localFileStore(root){
  let queue=Promise.resolve();
  return {
-  save({from,to,name,bytes}){
+  save({from,to,name,bytes,group=false}){
    const job=queue.then(async()=>{
     if(!safeFileName(name)||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>MAX_FILE_BYTES)throw Error('Invalid attachment');
     await mkdir(root,{recursive:true,mode:0o700});
@@ -19,7 +19,7 @@ export function localFileStore(root){
     for(const entry of await readdir(root)){if(uuid.test(entry))total+=(await stat(join(root,entry))).size;}
     if(total+bytes.length>MAX_TOTAL_BYTES)throw Error('Attachment storage full');
     const id=randomUUID(),path=join(root,id),tmp=path+'.tmp';
-    const meta={id,from,to,name:safeFileName(name),size:bytes.length,time:Date.now()};
+    const meta={id,from,to,name:safeFileName(name),size:bytes.length,time:Date.now(),...(group?{group:true}:{})};
     try{
      await writeFile(tmp,bytes,{flag:'wx',mode:0o600});
      await rename(tmp,path);
@@ -30,11 +30,11 @@ export function localFileStore(root){
    });
    queue=job.catch(()=>{});return job;
   },
-  async get(id,seat){
+  async get(id,seat,canReadGroup=()=>false){
    if(typeof id!=='string'||!uuid.test(id))return null;
    try{
     const path=join(root,id),meta=JSON.parse(await readFile(path+'.json','utf8'));
-    if(meta.id!==id||!safeFileName(meta.name)||(meta.from!==seat&&meta.to!==seat))return null;
+    if(meta.id!==id||!safeFileName(meta.name)||(meta.group?!await canReadGroup(meta):(meta.from!==seat&&meta.to!==seat)))return null;
     const bytes=await readFile(path);
     if(bytes.length!==meta.size||bytes.length>MAX_FILE_BYTES)return null;
     return {meta,bytes};
@@ -43,3 +43,4 @@ export function localFileStore(root){
   async remove(id){if(!uuid.test(id))return;await rm(join(root,id),{force:true});await rm(join(root,id+'.json'),{force:true});}
  };
 }
+

@@ -8,7 +8,7 @@ function sendReceipts(ws,ids,read){
 }
 function confirmIncoming(ws,messages,self,state){
  const read=new Set(state.read);
- const incoming=messages.filter(m=>m.to===self&&!m.readAt);
+ const incoming=messages.filter(m=>(m.group?m.from!==self:m.to===self)&&!m.readAt);
  sendReceipts(ws,incoming.filter(m=>read.has(m.id)).map(m=>m.id),true);
  sendReceipts(ws,incoming.filter(m=>!m.deliveredAt&&!read.has(m.id)).map(m=>m.id),false);
 }
@@ -48,7 +48,7 @@ async function connect(){
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
   const state={...reconcileUnread(previous,m.messages,m.self,m.peers),scope};
   await chrome.storage.local.set({chatReadState:state});
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatReceipts:[]});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatReceipts:[]});
   confirmIncoming(ws,m.messages,m.self,state);
   return;
  }
@@ -57,7 +57,7 @@ async function connect(){
   if(chatMessages.some(x=>x.id===m.message.id))return;
   const {chatSelf,chatPeers=[]}=await chrome.storage.session.get(['chatSelf','chatPeers']);
   if(socket!==ws||generation!==epoch)return;
-  const peer=m.message.from===chatSelf?m.message.to:m.message.from;
+  const peer=m.message.group||m.message.from===chatSelf?m.message.to:m.message.from;
   if(!chatPeers.some(p=>p.id===peer))return;
   const {chatReadState}=await chrome.storage.local.get('chatReadState');
   if(socket!==ws||generation!==epoch)return;
@@ -66,7 +66,7 @@ async function connect(){
   await chrome.storage.local.set({chatReadState:state});
   await chrome.storage.session.set({chatMessages:nextMessages,chatUnread:state.unread,chatError:''});
   confirmIncoming(ws,[m.message],chatSelf,state);
-  if(m.message.to===chatSelf&&generation===epoch){
+  if(m.message.from!==chatSelf&&generation===epoch){
    await chrome.notifications.create('chat:'+m.message.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое сообщение',message:'Откройте виджет, чтобы прочитать сообщение коллеги.'}).catch(()=>{});
   }
   return;
@@ -94,7 +94,7 @@ async function connect(){
   await chrome.storage.session.set({chatMessages:chatMessages.map(message=>({...message,...receipts.get(message.id)})),chatReceipts:m.receipts});
   return;
  }
- if(ready&&m.type==='chat-accepted'){if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:true,id:m.id});return;}
+ if(ready&&(m.type==='chat-accepted'||m.type==='chat-group-saved')){if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:true,id:m.id});return;}
  if(ready&&m.type==='chat-error'){
   const error=String(m.error||'Ошибка отправки');
   if(pendingChat.get(m.requestId)?.ws===ws)finishChat(m.requestId,{ok:false,error});
@@ -121,7 +121,7 @@ async function connect(){
  socket=null;
  enqueue(async()=>{
   if(generation!==epoch||socket)return;
-  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
+  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
  });
  };
  }catch{if(generation===epoch)await chrome.storage.session.set({connected:false,connectionProblem:'transport'});}
@@ -175,6 +175,16 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   try{ws.send(JSON.stringify({type:'chat-page',requestId,peer,before}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
   return true;
  }
+ if(message?.type==='chat-group-save'){
+  if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
+  const {id,name,members}=message;
+  if(typeof name!=='string'||name.length>80||!Array.isArray(members)||members.length>25||(id!==undefined&&typeof id!=='string')){reply({ok:false,error:'Проверьте название и список коллег'});return;}
+  const ws=socket,requestId=crypto.randomUUID();
+  const timer=setTimeout(()=>finishChat(requestId,{ok:false,error:'Шлюз не подтвердил сохранение группы'}),8000);
+  pendingChat.set(requestId,{ws,timer,reply});
+  try{ws.send(JSON.stringify({type:'chat-group-save',requestId,id,name,members}));}catch{finishChat(requestId,{ok:false,error:'Соединение прервано'});}
+  return true;
+ }
  if(message?.type==='chat-send'){
   const {to,text}=message;
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
@@ -194,3 +204,4 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   return true;
  }
 });
+
