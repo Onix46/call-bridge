@@ -1,6 +1,15 @@
 import {appendCall,connectionProblem,showCallWindow} from './widget.mjs';
 let socket,connecting=false,epoch=0,queue=Promise.resolve();
 const enqueue=fn=>{queue=queue.catch(()=>{}).then(fn);return queue;};
+async function openChatWindow(){
+ const {chatWindowId}=await chrome.storage.session.get('chatWindowId');
+ if(Number.isInteger(chatWindowId)){
+  const existing=await chrome.windows.get(chatWindowId).catch(()=>null);
+  if(existing){if(existing.state==='minimized')await chrome.windows.update(chatWindowId,{state:'normal'});await chrome.windows.update(chatWindowId,{focused:true});return;}
+ }
+ const created=await chrome.windows.create({url:chrome.runtime.getURL('popup.html#chat-window'),type:'popup',width:720,height:760,focused:true});
+ if(Number.isInteger(created.id))await chrome.storage.session.set({chatWindowId:created.id});
+}
 async function connect(){
  if(connecting||socket&&socket.readyState<2)return;connecting=true;const generation=epoch;
  try{
@@ -23,7 +32,9 @@ async function connect(){
   if(chatMessages.some(x=>x.id===m.message.id))return;
   const {chatSelf}=await chrome.storage.session.get('chatSelf');
   if(socket!==ws||generation!==epoch)return;
-  await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatError:''});
+  const {chatUnread=[]}=await chrome.storage.session.get('chatUnread');
+  const nextUnread=m.message.to===chatSelf?[...chatUnread,{id:m.message.id,from:m.message.from}].slice(-100):chatUnread;
+  await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatUnread:nextUnread,chatError:''});
   if(m.message.to===chatSelf&&generation===epoch){
    await chrome.notifications.create('chat:'+m.message.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое сообщение',message:'Откройте виджет, чтобы прочитать сообщение коллеги.'}).catch(()=>{});
   }
@@ -57,7 +68,7 @@ async function clearNotifications(){const active=await chrome.notifications.getA
 chrome.notifications.onClicked.addListener(id=>{
  chrome.notifications.clear(id).catch(()=>{});
  if(id.startsWith('chat:')){
-  (async()=>{try{await chrome.action.openPopup();}catch{await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')});}})().catch(()=>{});
+  enqueue(openChatWindow).catch(()=>{});
   return;
  }
  enqueue(()=>showCallWindow(chrome,{focusExisting:true})).catch(async()=>{
@@ -66,10 +77,24 @@ chrome.notifications.onClicked.addListener(id=>{
 });
 chrome.alarms.onAlarm.addListener(connect);chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();});
-chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{const {callWindowId}=await chrome.storage.session.get('callWindowId');if(Number.isInteger(callWindowId))await chrome.windows.remove(callWindowId).catch(()=>{});await chrome.storage.session.clear();await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
+chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{const {callWindowId,chatWindowId}=await chrome.storage.session.get(['callWindowId','chatWindowId']);for(const id of [callWindowId,chatWindowId])if(Number.isInteger(id))await chrome.windows.remove(id).catch(()=>{});await chrome.storage.session.clear();await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
 chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
  if(sender.id!==chrome.runtime.id)return;
+ if(message?.type==='open-chat-window'){
+  enqueue(openChatWindow).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
+ }
+ if(message?.type==='chat-read'){
+  enqueue(async()=>{
+   if(typeof message.peer!=='string')return;
+   const {chatUnread=[]}=await chrome.storage.session.get('chatUnread');
+   const next=chatUnread.filter(m=>m.from!==message.peer);
+   if(next.length!==chatUnread.length){
+    await chrome.storage.session.set({chatUnread:next});
+    await Promise.all(chatUnread.filter(m=>m.from===message.peer).map(m=>chrome.notifications.clear('chat:'+m.id).catch(()=>{})));
+   }
+  }).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
+ }
  if(message?.type==='chat-send'){
   const {to,text}=message;
   if(socket?.readyState!==1){reply({ok:false,error:'Шлюз не подключён'});return;}
