@@ -20,3 +20,6 @@ license-config.json.*.tmp
 
 onboarding-*.json
 onboarding-*.json.tmp
+
+chat-data/
+chat-messages.json*
