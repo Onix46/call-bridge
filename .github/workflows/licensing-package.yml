@@ -1,11 +1,6 @@
 name: Licensing deployment package
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'licensing/**'
-      - 'deploy/**'
-      - '.github/workflows/licensing-package.yml'
 jobs:
   package:
     runs-on: ubuntu-latest
