@@ -11,8 +11,8 @@ const wait=async(fn,ms=5000)=>{const end=Date.now()+ms;while(Date.now()<end){if(
 test('two authenticated workstations exchange durable local private messages',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'cb-direct-chat-'));
  const w=(id,char,enabled=true)=>({id,name:id,token:char.repeat(64),enabled});
- const one=w('one','a'),two=w('two','b'),disabled=w('disabled','c',false);
- await writeFile(join(dir,'local-config.json'),JSON.stringify({phones:[],workstations:[one,two,disabled],routes:[]}));
+ const one=w('one','a'),two=w('two','b'),disabled=w('disabled','c',false),third=w('third','d');
+ await writeFile(join(dir,'local-config.json'),JSON.stringify({phones:[],workstations:[one,two,disabled,third],routes:[]}));
  const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mjs',import.meta.url))],{
   cwd:dir,env:{...process.env,CALL_BRIDGE_UNSAFE_TEST_ONLY:'1',CALL_BRIDGE_BIND:'127.0.0.1',CALL_BRIDGE_TLS_CERT:'',CALL_BRIDGE_TLS_KEY:''},
   stdio:['ignore','pipe','pipe']
@@ -29,7 +29,7 @@ test('two authenticated workstations exchange durable local private messages',as
   return {socket,frames};
  }
  const a=await connect(one),b=await connect(two);
- assert.deepEqual(a.frames.find(m=>m.type==='chat-history').peers.map(p=>p.id),['two']);
+ assert.deepEqual(a.frames.find(m=>m.type==='chat-history').peers.map(p=>p.id),['two','third']);
  a.socket.send(JSON.stringify({type:'chat-send',to:'disabled',text:'not allowed'}));
  await wait(()=>a.frames.some(m=>m.type==='chat-error'));
  assert.equal(b.frames.some(m=>m.type==='chat-message'),false);
@@ -41,4 +41,22 @@ test('two authenticated workstations exchange durable local private messages',as
  const reconnected=await connect(two);
  assert.deepEqual(reconnected.frames.find(m=>m.type==='chat-history').messages.map(m=>m.text),['Hello local']);
  assert.equal(reconnected.frames.find(m=>m.type==='chat-history').messages[0].id,posted.id);
+ const base='http://127.0.0.1:8765/chat-files';
+ const upload=(token,to,name,body)=>fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Chat-To':encodeURIComponent(to),'X-File-Name':encodeURIComponent(name)},body});
+ const download=(id,token)=>fetch(base+'/'+id,{headers:{Authorization:'Bearer '+token}});
+ assert.equal((await upload(disabled.token,'two','a.txt','private')).status,403);
+ assert.equal((await upload(one.token,'two','../a.txt','private')).status,400);
+ assert.equal((await upload(one.token,'disabled','a.txt','private')).status,400);
+ const saved=await upload(one.token,'two','Документ.txt','private bytes');
+ assert.equal(saved.status,201);
+ const {id}=await saved.json();
+ await wait(()=>reconnected.frames.some(m=>m.type==='chat-message'&&m.message.attachment?.id===id));
+ assert.equal((await download(id,third.token)).status,404);
+ assert.equal((await download(id,disabled.token)).status,403);
+ const fetched=await download(id,two.token);
+ assert.equal(fetched.status,200);assert.equal(await fetched.text(),'private bytes');
+ reconnected.socket.terminate();
+ const after=await connect(two);
+ assert.equal(after.frames.find(m=>m.type==='chat-history').messages.at(-1).attachment.id,id);
+
 });
