@@ -66,12 +66,20 @@ test('group membership, receipts and tasks survive reopening the local store',as
  const path=join(dir,'messages.json');
  const store=localChatStore(path);
  const allowed=id=>seats.some(seat=>seat.id===id&&seat.enabled);
+ const direct=validateChatMessage({type:'chat-send',to:'two',text:'Personal note'},'one',seats);
+ await store.append(direct);
  const group=await store.saveGroup({name:'Team',members:['two']},'one',allowed);
  const message={id:randomUUID(),from:'one',to:group.id,text:'Group note',time:Date.now()};
  await store.appendGroup(message,()=>true,allowed);
  await store.receipt('two',[message.id],true,allowed);
  const task=await store.createTask({to:'two',title:'Review',submissionId:randomUUID()},'one',allowed);
  await store.changeTask({id:task.id,status:'done',revision:1},'two',()=>true);
+
+ // The previous gateway reads and rewrites this file as an array.
+ const olderFormat=JSON.parse(await readFile(path,'utf8'));
+ assert.deepEqual(olderFormat,[direct]);
+ const reply=validateChatMessage({type:'chat-send',to:'one',text:'Personal reply'},'two',seats);
+ await writeFile(path,JSON.stringify([...olderFormat,reply]));
 
  const reopened=localChatStore(path);
  await reopened.load();
@@ -81,5 +89,16 @@ test('group membership, receipts and tasks survive reopening the local store',as
  assert.deepEqual((await reopened.page('off',group.id)).messages,[]);
  assert.equal(reopened.tasksFor('two')[0].status,'done');
  assert.deepEqual(reopened.tasksFor('off'),[]);
+ assert.deepEqual((await reopened.page('one','two')).messages,[direct,reply]);
+
+ const sharedPath=path+'.workspace.json';
+ const preview=JSON.parse(await readFile(sharedPath,'utf8'));
+ await writeFile(path,JSON.stringify({...preview,messages:[direct,reply,...preview.messages]}));
+ await rm(sharedPath);
+ const migrated=localChatStore(path);
+ await migrated.load();
+ assert.deepEqual(JSON.parse(await readFile(path,'utf8')),[direct,reply]);
+ assert.equal((await migrated.page('one',group.id)).messages[0].readCount,1);
+ assert.equal(migrated.tasksFor('two')[0].status,'done');
 });
 

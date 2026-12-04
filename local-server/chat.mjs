@@ -41,40 +41,60 @@ function validDueDate(value){
  const date=new Date(value);
  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
 }
+async function readJson(path){
+ try{return JSON.parse(await readFile(path,'utf8'));}
+ catch(error){if(error.code!=='ENOENT')throw error;}
+}
+async function saveJson(path,data){
+ await mkdir(dirname(path),{recursive:true,mode:0o700});
+ const temporary=path+'.'+randomUUID()+'.tmp';
+ try{
+  await writeFile(temporary,JSON.stringify(data),{flag:'wx',mode:0o600});
+  await rename(temporary,path);
+ }finally{await rm(temporary,{force:true}).catch(()=>{});}
+}
 export function localChatStore(path='chat-messages.json') {
+ const sharedPath=path+'.workspace.json';
  let messages=[];
+ let groupMessages=[];
  let groups=[];
  let tasks=[];
  let groupRevision=0;
  let queue=Promise.resolve();
  let loading;
  const load=()=>loading??=(async()=>{
-  try{
-   const data=JSON.parse(await readFile(path,'utf8'));
-   const list=Array.isArray(data)?data:data?.messages;
-   if(!Array.isArray(list)||(!Array.isArray(data)&&!Array.isArray(data.groups)))throw Error('Invalid local chat data');
-   if(data.tasks!==undefined&&!Array.isArray(data.tasks))throw Error('Invalid local tasks');
-   messages=list.filter(m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time)).slice(-MAX_MESSAGES);
-   groups=Array.isArray(data)?[]:data.groups;
-   tasks=data.tasks??[];
-  }catch(e){if(e.code!=='ENOENT')throw e;}
+  const [direct,shared]=await Promise.all([readJson(path),readJson(sharedPath)]);
+  const combined=direct!==undefined&&!Array.isArray(direct);
+  const directList=combined?direct?.messages:direct??[];
+  const workspace=shared??(combined?direct:{messages:[],groups:[],tasks:[]});
+  if(!Array.isArray(directList)||!Array.isArray(workspace?.messages)||!Array.isArray(workspace.groups)||(workspace.tasks!==undefined&&!Array.isArray(workspace.tasks)))throw Error('Invalid local chat data');
+  const valid=m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time);
+  const next=directList.filter(m=>valid(m)&&!m.group).slice(-MAX_MESSAGES);
+  const nextGroupMessages=workspace.messages.filter(m=>valid(m)&&m.group).slice(-MAX_MESSAGES);
+  if(combined){
+   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[]});
+   await saveJson(path,next);
+  }
+  messages=next;
+  groupMessages=nextGroupMessages;
+  groups=workspace.groups;
+  tasks=workspace.tasks??[];
  })().catch(error=>{loading=undefined;throw error;});
  const update=change=>{
   const job=queue.then(async()=>{
    await load();
-   const {next=messages,nextGroups=groups,nextTasks=tasks,result}=change(messages);
-   if(next===messages&&nextGroups===groups&&nextTasks===tasks)return result;
-   await mkdir(dirname(path),{recursive:true,mode:0o700});
-   const temporary=path+'.'+randomUUID()+'.tmp';
-   try{
-    const data=nextGroups.length||nextTasks.length?{messages:next,groups:nextGroups,tasks:nextTasks}:next;
-    await writeFile(temporary,JSON.stringify(data),{flag:'wx',mode:0o600});
-    await rename(temporary,path);
+   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,result}=change();
+   if(next!==messages){
+    await saveJson(path,next);
     messages=next;
+   }
+   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks){
+    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks});
+    groupMessages=nextGroupMessages;
     if(groups!==nextGroups)groupRevision++;
     groups=nextGroups;
     tasks=nextTasks;
-   }finally{await rm(temporary,{force:true}).catch(()=>{});}
+   }
    return result;
   });
   queue=job.catch(()=>{});
@@ -149,28 +169,32 @@ export function localChatStore(path='chat-messages.json') {
    });
   },
   appendGroup(message,allowed,enabled){
-   return update(current=>{
+   return update(()=>{
     const group=lookup(message.to);
     if(!allowed()||!member(group,message.from))throw Error('Group access denied');
     const record={...message,group:true,audience:group.members.filter(entry=>enabled(entry.seat))};
-    return {next:[...current,record].slice(-MAX_MESSAGES),result:record};
+    return {nextGroupMessages:[...groupMessages,record].slice(-MAX_MESSAGES),result:record};
    });
   },
   async groupAttachment(id,seat){
    await load();
-   return messages.find(message=>message.group&&message.attachment?.id===id&&groupCanRead(message,seat))??null;
+   return groupMessages.find(message=>message.attachment?.id===id&&groupCanRead(message,seat))??null;
   },
   async history(workstation, peer, workstations){
    await load();
    if(!workstations.some(w=>w.id===workstation&&w.enabled!==false))return [];
    if(peer!==undefined&&(!workstations.some(w=>w.id===peer&&w.enabled!==false)||peer===workstation))return [];
-   return messages.filter(m=>m.group?peer===undefined&&groupCanRead(m,workstation):(m.from===workstation||m.to===workstation)&&
+   const direct=messages.filter(m=>(m.from===workstation||m.to===workstation)&&
     (peer===undefined||m.from===peer||m.to===peer)&&
-    workstations.some(w=>w.id===(m.from===workstation?m.to:m.from)&&w.enabled!==false)).slice(-MAX_CHAT_HISTORY).map(m=>view(m,workstation));
+    workstations.some(w=>w.id===(m.from===workstation?m.to:m.from)&&w.enabled!==false));
+   const chat=peer===undefined?[...direct,...groupMessages.filter(m=>groupCanRead(m,workstation))].sort((a,b)=>a.time-b.time):direct;
+   return chat.slice(-MAX_CHAT_HISTORY).map(m=>view(m,workstation));
   },
   async page(workstation,peer,before){
    await load();
-   const dialog=messages.filter(m=>m.group?m.to===peer&&groupCanRead(m,workstation):(m.from===workstation&&m.to===peer)||(m.from===peer&&m.to===workstation));
+   const dialog=lookup(peer)?
+    groupMessages.filter(m=>m.to===peer&&groupCanRead(m,workstation)):
+    messages.filter(m=>(m.from===workstation&&m.to===peer)||(m.from===peer&&m.to===workstation));
    const end=before===undefined?dialog.length:dialog.findIndex(m=>m.id===before);
    if(end<0)return {messages:[],before:null};
    const start=Math.max(0,end-CHAT_PAGE_SIZE);
@@ -178,10 +202,10 @@ export function localChatStore(path='chat-messages.json') {
   },
   receipt(workstation,ids,read,allowed){
    const selected=new Set(ids);
-   return update(current=>{
+   return update(()=>{
     const changed=[];
     const now=Date.now();
-    const next=current.map(message=>{
+    const apply=message=>{
      if(!selected.has(message.id)||!allowed(message.from,message.group))return message;
      if(message.group?message.from===workstation||!groupCanRead(message,workstation):message.to!==workstation)return message;
      const grant=message.group?member(lookup(message.to),workstation).grant:null;
@@ -192,16 +216,24 @@ export function localChatStore(path='chat-messages.json') {
      const updated=grant?{...message,groupReceipts:{...message.groupReceipts,[grant]:receipt}}:{...message,...receipt};
      changed.push(updated);
      return updated;
-    });
-    return {next:changed.length?next:current,result:changed};
+    };
+    const next=messages.map(apply);
+    const directChanged=changed.length>0;
+    const nextGroupMessages=groupMessages.map(apply);
+    return {
+     next:directChanged?next:messages,
+     nextGroupMessages:changed.some(message=>message.group)?nextGroupMessages:groupMessages,
+     result:changed
+    };
    });
   },
   async findUpload(from,requestId){
    await load();
-   return messages.find(m=>m.from===from&&m.uploadRequestId===requestId)??null;
+   const matches=m=>m.from===from&&m.uploadRequestId===requestId;
+   return messages.find(matches)??groupMessages.find(matches)??null;
   },
   append(message) {
-   return update(current=>({next:[...current,message].slice(-MAX_MESSAGES),result:message}));
+   return update(()=>({next:[...messages,message].slice(-MAX_MESSAGES),result:message}));
   }
  };
 }
