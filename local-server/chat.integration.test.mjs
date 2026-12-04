@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import WebSocket from 'ws';
 const wait=async(fn,ms=5000)=>{const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error('Chat timeout');};
 test('two authenticated workstations exchange durable local private messages',async t=>{
@@ -42,14 +43,18 @@ test('two authenticated workstations exchange durable local private messages',as
  assert.deepEqual(reconnected.frames.find(m=>m.type==='chat-history').messages.map(m=>m.text),['Hello local']);
  assert.equal(reconnected.frames.find(m=>m.type==='chat-history').messages[0].id,posted.id);
  const base='http://127.0.0.1:8765/chat-files';
- const upload=(token,to,name,body)=>fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Chat-To':encodeURIComponent(to),'X-File-Name':encodeURIComponent(name)},body});
+ const upload=(token,to,name,body,requestId)=>fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Chat-To':encodeURIComponent(to),'X-File-Name':encodeURIComponent(name),...(requestId?{'X-Upload-Id':requestId}:{})},body});
  const download=(id,token)=>fetch(base+'/'+id,{headers:{Authorization:'Bearer '+token}});
  assert.equal((await upload(disabled.token,'two','a.txt','private')).status,403);
  assert.equal((await upload(one.token,'two','../a.txt','private')).status,400);
  assert.equal((await upload(one.token,'disabled','a.txt','private')).status,400);
- const saved=await upload(one.token,'two','Документ.txt','private bytes');
+ const requestId=randomUUID();
+ const saved=await upload(one.token,'two','Документ.txt','private bytes',requestId);
  assert.equal(saved.status,201);
  const {id}=await saved.json();
+ const retry=await upload(one.token,'two','Документ.txt','private bytes',requestId);
+ assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{id,duplicate:true});
+ assert.equal((await upload(one.token,'two','Документ.txt','different bytes',requestId)).status,409);
  await wait(()=>reconnected.frames.some(m=>m.type==='chat-message'&&m.message.attachment?.id===id));
  assert.equal((await download(id,third.token)).status,404);
  assert.equal((await download(id,disabled.token)).status,403);
@@ -58,5 +63,6 @@ test('two authenticated workstations exchange durable local private messages',as
  reconnected.socket.terminate();
  const after=await connect(two);
  assert.equal(after.frames.find(m=>m.type==='chat-history').messages.at(-1).attachment.id,id);
+ assert.equal(after.frames.find(m=>m.type==='chat-history').messages.filter(m=>m.attachment?.id===id).length,1);
 
 });
