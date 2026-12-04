@@ -1,4 +1,7 @@
-﻿[Setup]
+﻿#ifndef StageDirectory
+  #define StageDirectory "stage"
+#endif
+[Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Server
 AppVersion=0.57.0
@@ -16,7 +19,7 @@ UninstallDisplayName=Call Bridge Server
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
-Source: "stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\Call Bridge"; Filename: "{app}\CallBridgeTray.exe"; WorkingDir: "{app}"
 Name: "{group}\Папка данных"; Filename: "{app}\Open-Data.cmd"

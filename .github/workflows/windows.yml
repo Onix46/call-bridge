@@ -18,36 +18,12 @@ jobs:
           $tests = @(Get-ChildItem -File *.test.mjs | ForEach-Object { $_.FullName })
           node --test --test-concurrency=1 @tests
           if ($LASTEXITCODE -ne 0) { throw 'Gateway tests failed' }
-      - name: Stage application
+      - name: Build installer
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force windows/stage/runtime, windows/stage/local-server | Out-Null
-          $version = (& node --version).Trim()
-          $archive = "node-$version-win-x64.zip"
-          Invoke-WebRequest "https://nodejs.org/dist/$version/$archive" -OutFile "windows/$archive"
-          Invoke-WebRequest "https://nodejs.org/dist/$version/SHASUMS256.txt" -OutFile windows/node-checksums.txt
-          $entry = Get-Content windows/node-checksums.txt | Where-Object { $_ -match ("\s+" + [regex]::Escape($archive) + "$") }
-          if (-not $entry) { throw 'Missing runtime archive checksum' }
-          $expected = ($entry -split '\s+')[0]
-          if ((Get-FileHash "windows/$archive" -Algorithm SHA256).Hash -ne $expected) { throw 'Runtime archive checksum mismatch' }
-          Expand-Archive "windows/$archive" -DestinationPath windows/node-dist -Force
-          $runtime = "windows/node-dist/node-$version-win-x64"
-          Copy-Item "$runtime/node.exe" windows/stage/runtime/node.exe
-          Copy-Item "$runtime/LICENSE" windows/stage/runtime/LICENSE.txt
-          if (!(Test-Path windows/stage/runtime/LICENSE.txt)) { throw 'Missing bundled license' }
-          Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js,local-server/*.css -Destination windows/stage/local-server
-          Remove-Item windows/stage/local-server/*.test.mjs
-          if (Test-Path windows/approved-authority.json) {
-            node scripts/bundle-authority.mjs windows/approved-authority.json windows/stage/local-server/bundled-authority.json
-            if ($LASTEXITCODE -ne 0) { throw 'Invalid approved licensing authority' }
-          } else { Write-Host 'Development build: no approved licensing authority bundled.' }
-          Push-Location windows/stage/local-server
-          npm ci --omit=dev --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
-          Pop-Location
-          Copy-Item extension windows/stage/extension -Recurse
-          Copy-Item windows/Start-CallBridge.cmd,windows/Start-NetworkWizard.cmd,windows/Open-Data.cmd,windows/README.md,windows/Prepare-Network.ps1,windows/Network-Settings.ps1,windows/Network-Wizard.ps1,windows/New-LocalCertificate.ps1 windows/stage
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
+          ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
       - name: Check network preparation script syntax
         shell: pwsh
         run: |
@@ -101,15 +77,17 @@ jobs:
           if ($result.Count -ne 2 -or $result[0].IPAddress -ne '10.1.0.20' -or $result[0].Profile -ne 'Public' -or $result[0].InterfaceAlias -ne 'Public test' -or $result[1].Profile -ne 'Private') {
             throw 'Call Bridge did not select the expected local addresses from both Windows profiles'
           }
-      - name: Build and verify the tray launcher
+      - name: Verify installation and the tray launcher
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          $source = (Resolve-Path windows/CallBridgeTray.cs).Path
-          $launch = Join-Path (Resolve-Path windows/stage).Path 'CallBridgeTray.exe'
-          & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$launch" $source
-          if ($LASTEXITCODE -ne 0) { throw 'Tray compilation failed' }
+          $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one installer' }
+          $install = Join-Path $env:RUNNER_TEMP 'Call Bridge install smoke'
+          $installerArguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$install`"")
+          $installed = Start-Process $setup[0].FullName -ArgumentList $installerArguments -PassThru -Wait
+          if ($installed.ExitCode -ne 0) { throw 'Installer smoke test failed' }
+          $launch = (Resolve-Path (Join-Path $install 'CallBridgeTray.exe')).Path
           $tray = Start-Process $launch -ArgumentList '--background' -PassThru
           function Test-LocalPanel {
             try {
@@ -128,14 +106,19 @@ jobs:
           }
           for ($attempt=0; $attempt -lt 25 -and (Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 200 }
           if (Test-LocalPanel) { throw 'Gateway remained running after the tray exited' }
-      - name: Build installer
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
-          if (!(Test-Path $iscc)) { throw 'ISCC.exe not found' }
-          & $iscc windows/CallBridge.iss
-          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          $configuration = Join-Path $env:LOCALAPPDATA 'CallBridge\local-config.json'
+          $before = (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash
+          $reinstalled = Start-Process $setup[0].FullName -ArgumentList $installerArguments -PassThru -Wait
+          if ($reinstalled.ExitCode -ne 0 -or (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash -ne $before) {
+            throw 'Reinstallation did not preserve the local configuration'
+          }
+          $uninstall = @(Get-ChildItem -LiteralPath $install -Filter 'unins*.exe' -File)
+          if ($uninstall.Count -ne 1) { throw 'Expected one uninstaller' }
+          $removed = Start-Process $uninstall[0].FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $launch) -or
+              (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash -ne $before) {
+            throw 'Uninstall did not remove the launcher and preserve the local configuration'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: call-bridge-windows-x64
