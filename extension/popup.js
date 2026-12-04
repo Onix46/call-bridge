@@ -185,6 +185,45 @@ async function render(){
  }));
 }
 
+let fileBusy=false;
+async function attachmentRequest(path,options={}){
+ const {address,token}=await chrome.storage.local.get(['address','token']);
+ const {connected}=await chrome.storage.session.get('connected');
+ if(!connected||!token||!address)throw Error('Шлюз не подключён');
+ const g=parseGateway(address);
+ if(!g.pair.startsWith('https:'))throw Error('Для файлов требуется HTTPS');
+ const result=await fetch(new URL(path,g.pair),{...options,headers:{...options.headers,Authorization:'Bearer '+token},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(120000)});
+ if(!result.ok)throw Error('Файл недоступен или превышен лимит хранения');
+ const current=await chrome.storage.local.get(['address','token']);
+ if(current.address!==address||current.token!==token)throw Error('Рабочее место изменилось');
+ return result;
+}
+async function downloadAttachment(attachment){
+ const status=el('fileStatus');
+ try{
+  if(!/^[a-f0-9-]{36}$/.test(attachment.id))throw Error('Некорректное вложение');
+  status.textContent='Скачиваем…';
+  const response=await attachmentRequest('/chat-files/'+attachment.id);
+  const blob=await response.blob();
+  if(blob.size!==attachment.size||blob.size>20*1024*1024)throw Error('Размер файла не совпадает');
+  const url=URL.createObjectURL(blob);
+  const link=node('a');link.href=url;link.download=attachment.name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  status.textContent='Файл передан браузеру для сохранения';
+ }catch(error){status.textContent=error.message||'Ошибка скачивания';}
+}
+el('sendChatFile').onclick=async()=>{
+ if(fileBusy)return;
+ const file=el('chatFile').files[0],to=el('chatPeer').value,status=el('fileStatus');
+ if(!to||!file){status.textContent='Выберите коллегу и файл';return;}
+ if(!file.size||file.size>20*1024*1024){status.textContent='Размер файла должен быть от 1 байта до 20 МБ';return;}
+ fileBusy=true;el('sendChatFile').disabled=true;status.textContent='Передаём файл…';
+ try{
+  await attachmentRequest('/chat-files',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to)},body:file});
+  el('chatFile').value='';status.textContent='Файл сохранён на локальном шлюзе';
+ }catch(error){status.textContent=error.message||'Ошибка передачи';}
+ finally{fileBusy=false;el('sendChatFile').disabled=!el('chatPeer').value;}
+};
 async function renderChat(){
  if(callWindow)return;
  const {chatMessages=[],chatPeers=[],chatSelf,chatError}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError']);
@@ -196,10 +235,16 @@ async function renderChat(){
  const peer=select.value;
  el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
-  item.append(node('span',m.text),node('small',new Date(m.time).toLocaleString()));
+  if(m.attachment){
+   const button=node('button','Скачать '+m.attachment.name+' ('+Math.ceil(m.attachment.size/1024)+' КБ)');
+   button.type='button';button.onclick=()=>downloadAttachment(m.attachment);item.append(button);
+  }else item.append(node('span',m.text));
+  item.append(node('small',new Date(m.time).toLocaleString()));
   return item;
  }));
  el('chatText').disabled=!peer;
+ el('chatFile').disabled=!peer;
+ el('sendChatFile').disabled=!peer||fileBusy;
  el('chatForm').querySelector('button').disabled=!peer;
  el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
