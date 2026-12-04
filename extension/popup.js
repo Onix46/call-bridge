@@ -137,8 +137,6 @@ function retryableChatSender(){
  };
 }
 const sendCardMessage=retryableChatSender();
-const sendTextMessage=retryableChatSender();
-let textSending=false,textStatus;
 function shareClientCard(fields,peers){
  const options=fields.map(({label,value})=>({label,value:String(value)})).filter(field=>field.label.length<=80&&field.value.length<=500).slice(0,16);
  if(!options.length||!peers.length)return null;
@@ -250,25 +248,51 @@ async function render(){
 
 let fileBusy=false,pendingUpload=null;
 el('chatFile').addEventListener('change',()=>{pendingUpload=null;});
-async function attachmentRequest(path,options={}){
+const textDrafts=new Map();
+let composerPeer='',preferredPeer='',composerScope;
+function selectComposer(peer,scope){
+ const changedScope=scope!==composerScope;
+ if(!changedScope&&peer===composerPeer)return;
+ const input=el('chatText');
+ const previous=textDrafts.get(composerPeer);
+ if(changedScope){
+  textDrafts.clear();
+  preferredPeer='';
+ }else if(previous)previous.text=input.value;
+ composerScope=scope;
+ composerPeer=peer;
+ if(peer){
+  preferredPeer=peer;
+  if(!textDrafts.has(peer))textDrafts.set(peer,{text:'',status:'',send:retryableChatSender()});
+ }
+ input.value=textDrafts.get(peer)?.text??'';
+ el('chatFile').value='';
+ el('fileStatus').textContent='';
+ pendingUpload=null;
+}
+async function attachmentRequest(path,scope,options={}){
  const {address,token}=await chrome.storage.local.get(['address','token']);
- const {connected}=await chrome.storage.session.get('connected');
+ const {connected,chatScope}=await chrome.storage.session.get(['connected','chatScope']);
  if(!connected||!token||!address)throw Error('Шлюз не подключён');
+ if(chatScope!==scope)throw Error('Установка шлюза изменилась');
  const g=parseGateway(address);
  if(!g.pair.startsWith('https:'))throw Error('Для файлов требуется HTTPS');
  const result=await fetch(new URL(path,g.pair),{...options,headers:{...options.headers,Authorization:'Bearer '+token},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(120000)});
  if(!result.ok)throw Error('Файл недоступен или превышен лимит хранения');
  const current=await chrome.storage.local.get(['address','token']);
  if(current.address!==address||current.token!==token)throw Error('Рабочее место изменилось');
+ if((await chrome.storage.session.get('chatScope')).chatScope!==scope)throw Error('Установка шлюза изменилась');
  return result;
 }
 async function downloadAttachment(attachment){
  const status=el('fileStatus');
+ const scope=composerScope;
  try{
   if(!/^[a-f0-9-]{36}$/.test(attachment.id))throw Error('Некорректное вложение');
   status.textContent='Скачиваем…';
-  const response=await attachmentRequest('/chat-files/'+attachment.id);
+  const response=await attachmentRequest('/chat-files/'+attachment.id,scope);
   const blob=await response.blob();
+  if(composerScope!==scope)throw Error('Установка шлюза изменилась');
   if(blob.size!==attachment.size||blob.size>20*1024*1024)throw Error('Размер файла не совпадает');
   const url=URL.createObjectURL(blob);
   const link=node('a');link.href=url;link.download=attachment.name;link.click();
@@ -279,15 +303,16 @@ async function downloadAttachment(attachment){
 el('sendChatFile').onclick=async()=>{
  if(fileBusy)return;
  const file=el('chatFile').files[0],to=el('chatPeer').value,status=el('fileStatus');
+ if(to!==composerPeer)return;
  if(!to||!file){status.textContent='Выберите коллегу и файл';return;}
  if(!file.size||file.size>20*1024*1024){status.textContent='Размер файла должен быть от 1 байта до 20 МБ';return;}
  if(!pendingUpload||pendingUpload.file!==file||pendingUpload.to!==to)pendingUpload={file,to,id:crypto.randomUUID()};
  const attempt=pendingUpload;
  fileBusy=true;el('sendChatFile').disabled=true;status.textContent='Передаём файл…';
  try{
-  await attachmentRequest('/chat-files',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to),'X-Upload-Id':attempt.id},body:file});
-  if(pendingUpload===attempt){pendingUpload=null;el('chatFile').value='';}status.textContent='Файл сохранён на локальном шлюзе';
- }catch(error){status.textContent=error.message||'Ошибка передачи';}
+  await attachmentRequest('/chat-files',composerScope,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to),'X-Upload-Id':attempt.id},body:file});
+  if(pendingUpload===attempt){pendingUpload=null;el('chatFile').value='';status.textContent='Файл сохранён на локальном шлюзе';}
+ }catch(error){if(pendingUpload===attempt)status.textContent=error.message||'Ошибка передачи';}
  finally{fileBusy=false;el('sendChatFile').disabled=!el('chatPeer').value;}
 };
 let dialog=null;
@@ -491,7 +516,7 @@ async function renderChat(){
  showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
  const unreadCounts=new Map();
  for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
- const select=el('chatPeer'),previous=select.value;
+ const select=el('chatPeer'),previous=chatScope===composerScope?(select.value||preferredPeer):'';
  select.replaceChildren(...chatPeers.map(peer=>{
   const count=unreadCounts.get(peer.id);
   const option=node('option',peer.name+(count?' ('+count+')':''));option.value=peer.id;return option;
@@ -499,6 +524,11 @@ async function renderChat(){
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
  if(requestedGroup&&chatPeers.some(peer=>peer.id===requestedGroup)){select.value=requestedGroup;requestedGroup=undefined;}
  const peer=select.value;
+ if(chatRevision&&chatScope===composerScope){
+  const allowed=new Set(chatPeers.map(item=>item.id));
+  for(const id of textDrafts.keys())if(!allowed.has(id))textDrafts.delete(id);
+ }
+ if(chatRevision||chatScope!==composerScope)selectComposer(peer,chatScope);
  const selectedPeer=chatPeers.find(item=>item.id===peer);
  el('newChatGroup').hidden=!chatGroups||!chatPeers.some(item=>!item.group);
  el('editChatGroup').hidden=!selectedPeer?.editable;
@@ -581,8 +611,9 @@ async function renderChat(){
  el('chatText').disabled=!peer;
  el('chatFile').disabled=!peer;
  el('sendChatFile').disabled=!peer||fileBusy;
- el('chatForm').querySelector('button').disabled=!peer||textSending;
- el('chatStatus').textContent=(textStatus?.to===peer?textStatus.text:'')||chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
+ const draft=textDrafts.get(peer);
+ el('chatForm').querySelector('button').disabled=!peer||Boolean(draft?.sending);
+ el('chatStatus').textContent=draft?.status||chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
 el('olderMessages').onclick=()=>{if(dialog)loadDialog(dialog).catch(()=>{});};
 el('chatMessages').addEventListener('scroll',markVisibleChat);
@@ -593,21 +624,25 @@ window.addEventListener('focus',()=>renderChat().catch(()=>{}));
 document.addEventListener('visibilitychange',()=>renderChat().catch(()=>{}));
 el('chatForm').onsubmit=async event=>{
  event.preventDefault();
- const to=el('chatPeer').value,text=el('chatText').value.trim();
- if(!to||!text||textSending)return;
- textSending=true;
+ const input=el('chatText'),to=el('chatPeer').value,text=input.value.trim();
+ const draft=textDrafts.get(to);
+ if(!draft||!text||to!==composerPeer||draft.sending)return;
+ draft.sending=true;
  const button=el('chatForm').querySelector('button');button.disabled=true;
- textStatus={to,text:'Отправляем…'};
- el('chatStatus').textContent=textStatus.text;
+ draft.status='Отправляем…';
+ el('chatStatus').textContent=draft.status;
  try{
-  await sendTextMessage({to,text});
-  if(el('chatText').value.trim()===text&&el('chatPeer').value===to)el('chatText').value='';
-  textStatus={to,text:'Сохранено на локальном шлюзе'};
- }catch(error){textStatus={to,text:error.message||'Ошибка отправки'};}
+  await draft.send({to,text});
+  if(textDrafts.get(composerPeer)===draft&&input.value.trim()===text)input.value='';
+  if(draft.text.trim()===text)draft.text='';
+  draft.status='Сохранено на локальном шлюзе';
+ }catch(error){draft.status=error.message||'Ошибка отправки';}
  finally{
-  textSending=false;
-  button.disabled=!el('chatPeer').value;
-  if(el('chatPeer').value===to)el('chatStatus').textContent=textStatus.text;
+  draft.sending=false;
+  if(textDrafts.get(composerPeer)===draft){
+   button.disabled=el('chatPeer').value!==composerPeer;
+   el('chatStatus').textContent=draft.status;
+  }
  }
 };
 chrome.storage.onChanged.addListener((changes,area)=>{

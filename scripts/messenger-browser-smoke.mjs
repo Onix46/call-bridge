@@ -185,6 +185,18 @@ async function testBrowser(peer) {
  await groupForm.getByRole('checkbox',{name:colleague.name}).check();
  await groupForm.getByRole('button',{name:'Сохранить группу',exact:true}).click();
  await expect(page.locator('#chatPeerTitle')).toHaveText('Цех');
+ const draft=composer.locator('textarea');
+ const attachment=page.locator('#chatFile');
+ await draft.fill('Черновик для группы');
+ await attachment.setInputFiles({name:'group-draft.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+ await page.locator('#chatPeerList').getByRole('button',{name:colleague.name,exact:true}).click();
+ await expect(page.locator('#chatPeerTitle')).toHaveText(colleague.name);
+ await expect(draft).toHaveValue('');
+ assert.equal(await attachment.evaluate(input=>input.files.length),0);
+ await draft.fill('Личный черновик');
+ await page.locator('#chatPeerList').getByRole('button',{name:'Цех · группа',exact:true}).click();
+ await expect(draft).toHaveValue('Черновик для группы');
+ assert.equal(await attachment.evaluate(input=>input.files.length),0);
  await composer.locator('textarea').fill('Ответ в группе');
  await composer.getByRole('button',{name:'Отправить',exact:true}).click();
  const group = await peer.frame('chat-message', frame => frame.message.group && frame.message.text === 'Ответ в группе');
