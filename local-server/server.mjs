@@ -37,17 +37,23 @@ await chat.load().catch(()=>console.warn('Local chat history unavailable; call d
 const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
+const fileTransfers=new Set();
+const MAX_CONCURRENT_TRANSFERS=4;
 
 function enabledSeats(){return config.workstations.filter(w=>w.enabled!==false);}
 function chatPeers(){return enabledSeats().map(({id,name})=>({id,name:name||id}));}
 function sendChat(client,payload){
- if(client.readyState===WebSocket.OPEN && client.workstation && canDeliver(client.workstation))
+ if(client.readyState===WebSocket.OPEN && client.workstation && authenticate(config.workstations,client.deviceToken)?.id===client.workstation && canDeliver(client.workstation))
   client.send(JSON.stringify(payload));
 }
 async function chatHistory(client){
+ const history=chat;
  let messages=[],error=false;
- try{messages=await chat.history(client.workstation,undefined,config.workstations);}
+ try{messages=await history.history(client.workstation,undefined,config.workstations);}
  catch{error=true;}
+ if(history!==chat)return;
+ const allowed=new Set(chatPeers().map(w=>w.id));
+ messages=messages.filter(m=>allowed.has(m.from)&&allowed.has(m.to));
  sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
@@ -56,7 +62,9 @@ async function chatMessage(client,raw){
  if(data?.type!=='chat-send')return;
  const message=validateChatMessage(data,client.workstation,config.workstations);
  if(!message || !canDeliver(client.workstation)){sendChat(client,{type:'chat-error',error:'Недопустимый получатель или сообщение'});return;}
- try{await chat.append(message);}catch{sendChat(client,{type:'chat-error',error:'Не удалось сохранить сообщение'});return;}
+ const history=chat;
+ try{await history.append(message);}catch{sendChat(client,{type:'chat-error',error:'Не удалось сохранить сообщение'});return;}
+ if(history!==chat||authenticate(config.workstations,client.deviceToken)?.id!==message.from||!canDeliver(message.from)||!config.workstations.some(w=>w.id===message.to&&w.enabled!==false))return;
  for(const target of sockets.clients){
   if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
  }
@@ -132,6 +140,8 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
    const peer=()=>config.workstations.some(w=>w.id===to&&w.id!==seat.id&&w.enabled!==false);
    if(!safeFileName(name)||!peer()||req.headers['content-type']!=='application/octet-stream')return reply(400,{});
    if(Number(req.headers['content-length'])>MAX_FILE_BYTES)return reply(413,{});
+   if(fileTransfers.size>=MAX_CONCURRENT_TRANSFERS||fileTransfers.has(seat.id))return reply(429,{error:'Повторите передачу позже'});
+   fileTransfers.add(seat.id);
    let size=0,parts=[];
    try{
     for await(const part of req){size+=part.length;if(size>MAX_FILE_BYTES){reply(413,{});return;}parts.push(part);}
@@ -140,9 +150,11 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
     if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
     const message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment};
     try{await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
-    if(stillAllowed()&&peer())for(const target of sockets.clients)if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
+    if(!stillAllowed()||!peer())return reply(403,{});
+    for(const target of sockets.clients)if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
     return reply(201,{id:attachment.id});
-   }catch{return reply(400,{error:'Не удалось сохранить файл'});}
+   }catch{if(!res.destroyed&&!res.headersSent)return reply(400,{error:'Не удалось сохранить файл'});}
+   finally{fileTransfers.delete(seat.id);}
   }
   if(req.method==='GET'&&req.url!=='/chat-files'){
    try{
