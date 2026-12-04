@@ -14,6 +14,16 @@ if ([bool]$RuntimeArchive -ne [bool]$RuntimeChecksums) {
     throw 'Supply the runtime archive and its checksums together.'
 }
 
+$serverModules = @(git -C $repository ls-tree -r --name-only HEAD -- local-server |
+    Where-Object { $_ -match '^local-server/[^/]+\.mjs$' -and $_ -notlike '*.test.mjs' })
+if ($LASTEXITCODE -ne 0 -or $serverModules -notcontains 'local-server/server.mjs') {
+    throw 'Build from a Git checkout of Call Bridge.'
+}
+git -C $repository diff --quiet HEAD -- local-server windows extension scripts/bundle-authority.mjs
+if ($LASTEXITCODE -ne 0) {
+    throw 'Commit or discard local changes to the Windows package sources before building.'
+}
+
 $nodeVersion = 'v20.20.2'
 $archiveName = "node-$nodeVersion-win-x64.zip"
 $temporary = Join-Path ([System.IO.Path]::GetTempPath()) ("call-bridge-" + [guid]::NewGuid())
@@ -43,9 +53,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $runtime 'LICENSE') -Destination (Join-Path $stagedRuntime 'LICENSE.txt')
 
     $server = Join-Path $repository 'local-server'
-    Get-ChildItem -LiteralPath $server -Filter '*.mjs' -File |
-        Where-Object Name -NotLike '*.test.mjs' |
-        Copy-Item -Destination $stagedServer
+    foreach ($module in $serverModules) {
+        Copy-Item -LiteralPath (Join-Path $repository $module) -Destination $stagedServer
+    }
     foreach ($name in 'package.json', 'package-lock.json', 'admin.html', 'admin.css', 'admin.js') {
         Copy-Item -LiteralPath (Join-Path $server $name) -Destination $stagedServer
     }
