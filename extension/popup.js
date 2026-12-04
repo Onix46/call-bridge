@@ -245,6 +245,18 @@ async function renderChat(){
  }));
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
  const peer=select.value;
+ const search=el('chatSearch').value.trim().toLocaleLowerCase('ru');
+ const sorted=[...chatPeers].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+ el('chatPeerList').replaceChildren(...sorted.filter(p=>p.name.toLocaleLowerCase('ru').includes(search)).map(p=>{
+  const button=node('button',undefined,'chat-peer');button.type='button';
+  button.setAttribute('aria-pressed',String(p.id===peer));
+  button.append(node('span',p.name));
+  const count=chatUnread.filter(m=>m.from===p.id).length;
+  if(count)button.append(node('span',String(count),'chat-peer-count'));
+  button.onclick=()=>{select.value=p.id;renderChat().catch(()=>{});};
+  return button;
+ }));
+ el('chatPeerTitle').textContent=chatPeers.find(p=>p.id===peer)?.name||'Выберите коллегу';
  if(peer&&document.hasFocus()&&document.visibilityState==='visible'&&chatUnread.some(m=>m.from===peer))chrome.runtime.sendMessage({type:'chat-read',peer}).catch(()=>{});
  el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
@@ -262,6 +274,7 @@ async function renderChat(){
  el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
 el('chatPeer').onchange=()=>renderChat().catch(()=>{});
+el('chatSearch').oninput=()=>renderChat().catch(()=>{});
 window.addEventListener('focus',()=>renderChat().catch(()=>{}));
 document.addEventListener('visibilitychange',()=>renderChat().catch(()=>{}));
 el('chatForm').onsubmit=async event=>{
