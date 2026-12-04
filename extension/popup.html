@@ -9,7 +9,7 @@
 <label for="chatPeer">Сотрудник</label><select id="chatPeer"></select>
 <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
 <form id="chatForm"><label for="chatText">Сообщение</label><textarea id="chatText" maxlength="2000" rows="2" placeholder="Написать сообщение…"></textarea><button type="submit" class="primary">Отправить</button></form>
-<p id="chatStatus" class="muted" role="status"></p>
+<label for="chatFile">Вложение (до 20 МБ)</label><input id="chatFile" type="file"><button id="sendChatFile" type="button">Отправить файл</button><p id="fileStatus" role="status" class="muted"></p><p id="chatStatus" class="muted" role="status"></p>
 </section><details><summary>Настройки рабочего места</summary>
 <fieldset class="display-settings">
 <legend>Окно входящего звонка</legend>
