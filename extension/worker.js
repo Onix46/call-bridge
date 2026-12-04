@@ -1,4 +1,5 @@
 import {appendCall,connectionProblem,showCallWindow} from './widget.mjs';
+import {reconcileUnread,markPeerRead} from './chat-read.mjs';
 let socket,connecting=false,epoch=0,queue=Promise.resolve();
 const enqueue=fn=>{queue=queue.catch(()=>{}).then(fn);return queue;};
 async function openChatWindow(){
@@ -25,16 +26,23 @@ async function connect(){
  let m;try{m=JSON.parse(e.data);}catch{return;}
  if(m.type==='ready'){ready=true;clearTimeout(deadline);await chrome.storage.session.set({connected:true,connectionProblem:'',clientFields:Array.isArray(m.fields)?m.fields:null});return;}
  if(ready&&m.type==='chat-history'&&Array.isArray(m.messages)&&Array.isArray(m.peers)){
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatError:''});return;
+  const {chatReadState}=await chrome.storage.local.get('chatReadState');
+  if(socket!==ws||generation!==epoch)return;
+  const state=reconcileUnread(chatReadState,m.messages,m.self);
+  await chrome.storage.local.set({chatReadState:state});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatUnread:state.unread,chatError:''});return;
  }
  if(ready&&m.type==='chat-message'&&m.message){
   const {chatMessages=[]}=await chrome.storage.session.get('chatMessages');
   if(chatMessages.some(x=>x.id===m.message.id))return;
   const {chatSelf}=await chrome.storage.session.get('chatSelf');
   if(socket!==ws||generation!==epoch)return;
-  const {chatUnread=[]}=await chrome.storage.session.get('chatUnread');
-  const nextUnread=m.message.to===chatSelf?[...chatUnread,{id:m.message.id,from:m.message.from}].slice(-100):chatUnread;
-  await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatUnread:nextUnread,chatError:''});
+  const {chatReadState}=await chrome.storage.local.get('chatReadState');
+  if(socket!==ws||generation!==epoch)return;
+  const nextMessages=[...chatMessages,m.message].slice(-100);
+  const state=reconcileUnread(chatReadState,nextMessages,chatSelf);
+  await chrome.storage.local.set({chatReadState:state});
+  await chrome.storage.session.set({chatMessages:nextMessages,chatUnread:state.unread,chatError:''});
   if(m.message.to===chatSelf&&generation===epoch){
    await chrome.notifications.create('chat:'+m.message.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое сообщение',message:'Откройте виджет, чтобы прочитать сообщение коллеги.'}).catch(()=>{});
   }
@@ -77,7 +85,7 @@ chrome.notifications.onClicked.addListener(id=>{
 });
 chrome.alarms.onAlarm.addListener(connect);chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();});
-chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{const {callWindowId,chatWindowId}=await chrome.storage.session.get(['callWindowId','chatWindowId']);for(const id of [callWindowId,chatWindowId])if(Number.isInteger(id))await chrome.windows.remove(id).catch(()=>{});await chrome.storage.session.clear();await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
+chrome.storage.onChanged.addListener((c,a)=>{if(a==='local'&&(c.token||c.address)){epoch++;if(socket)socket.close();socket=null;enqueue(async()=>{const {callWindowId,chatWindowId}=await chrome.storage.session.get(['callWindowId','chatWindowId']);for(const id of [callWindowId,chatWindowId])if(Number.isInteger(id))await chrome.windows.remove(id).catch(()=>{});await chrome.storage.session.clear();await chrome.storage.local.remove('chatReadState');await chrome.action.setBadgeText({text:''});connect();await clearNotifications();});}});
 chrome.alarms.create('reconnect',{periodInMinutes:0.5});connect();
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
  if(sender.id!==chrome.runtime.id)return;
@@ -87,11 +95,15 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
  if(message?.type==='chat-read'){
   enqueue(async()=>{
    if(typeof message.peer!=='string')return;
-   const {chatUnread=[]}=await chrome.storage.session.get('chatUnread');
-   const next=chatUnread.filter(m=>m.from!==message.peer);
-   if(next.length!==chatUnread.length){
-    await chrome.storage.session.set({chatUnread:next});
-    await Promise.all(chatUnread.filter(m=>m.from===message.peer).map(m=>chrome.notifications.clear('chat:'+m.id).catch(()=>{})));
+   if(!Array.isArray(message.ids))return;
+   const {chatReadState}=await chrome.storage.local.get('chatReadState');
+   if(!chatReadState)return;
+   const next=markPeerRead(chatReadState,message.peer,message.ids);
+   if(next.unread.length!==chatReadState.unread.length){
+    await chrome.storage.local.set({chatReadState:next});
+    await chrome.storage.session.set({chatUnread:next.unread});
+    const remaining=new Set(next.unread.map(m=>m.id));
+    await Promise.all(chatReadState.unread.filter(m=>!remaining.has(m.id)).map(m=>chrome.notifications.clear('chat:'+m.id).catch(()=>{})));
    }
   }).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
  }
