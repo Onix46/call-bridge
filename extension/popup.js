@@ -233,9 +233,41 @@ el('sendChatFile').onclick=async()=>{
  }catch(error){status.textContent=error.message||'Ошибка передачи';}
  finally{fileBusy=false;el('sendChatFile').disabled=!el('chatPeer').value;}
 };
+let dialog=null;
+let renderedDialog=null;
+let visibleChatIds=[];
+function markVisibleChat(){
+ if(!dialog||dialog!==renderedDialog||!document.hasFocus()||document.visibilityState!=='visible')return;
+ const bounds=el('chatMessages').getBoundingClientRect();
+ const ids=visibleChatIds.filter(({item})=>{
+  const row=item.getBoundingClientRect();
+  return row.bottom>bounds.top&&row.top<bounds.bottom;
+ }).map(({id})=>id);
+ if(ids.length)chrome.runtime.sendMessage({type:'chat-read',peer:dialog.peer,revision:dialog.revision,ids:ids.slice(0,100)}).catch(()=>{});
+}
+async function loadDialog(target){
+ if(target.loading||target.loaded&&target.before===null)return;
+ target.loading=true;
+ target.error='';
+ el('olderMessages').disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-page',peer:target.peer,revision:target.revision,before:target.before??undefined});
+  if(dialog!==target)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось загрузить переписку');
+  target.prepended=target.loaded&&result.messages.length>0;
+  target.initialPage=!target.loaded;
+  target.loaded=true;
+  target.before=result.before;
+  target.messages=[...result.messages,...target.messages];
+ }catch(error){target.error=error.message||'Не удалось загрузить переписку';}
+ finally{
+  target.loading=false;
+  if(dialog===target)await renderChat();
+ }
+}
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[]}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatError,chatUnread=[],chatRevision,chatPaging}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError','chatUnread','chatRevision','chatPaging']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  if(!chatWindow)return;
  const select=el('chatPeer'),previous=select.value;
@@ -245,6 +277,11 @@ async function renderChat(){
  }));
  if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
  const peer=select.value;
+ if(!peer||!chatRevision)dialog=null;
+ else if(dialog?.peer!==peer||dialog.revision!==chatRevision){
+  dialog={peer,revision:chatRevision,messages:[],receipts:new Map(),before:null};
+  if(chatPaging)void loadDialog(dialog);
+ }
  const search=el('chatSearch').value.trim().toLocaleLowerCase('ru');
  const sorted=[...chatPeers].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
  el('chatPeerList').replaceChildren(...sorted.filter(p=>p.name.toLocaleLowerCase('ru').includes(search)).map(p=>{
@@ -257,22 +294,57 @@ async function renderChat(){
   return button;
  }));
  el('chatPeerTitle').textContent=chatPeers.find(p=>p.id===peer)?.name||'Выберите коллегу';
- if(peer&&document.hasFocus()&&document.visibilityState==='visible'&&chatUnread.some(m=>m.from===peer))chrome.runtime.sendMessage({type:'chat-read',peer,ids:chatMessages.filter(m=>m.from===peer&&m.to===chatSelf).map(m=>m.id)}).catch(()=>{});
- el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
+ const messages=new Map();
+ const inDialog=message=>(message.from===chatSelf&&message.to===peer)||(message.from===peer&&message.to===chatSelf);
+ const live=chatMessages.filter(inDialog);
+ if(dialog?.loaded){
+  const tail=dialog.messages.at(-1);
+  const index=live.findIndex(message=>message.id===tail?.id);
+  const newer=index>=0?live.slice(index+1):live.filter(message=>!tail||message.time>tail.time);
+  dialog.messages.push(...newer);
+ }
+ for(const message of dialog?.loaded?dialog.messages:live){
+   const prior=messages.get(message.id);
+   const receipt=dialog?.receipts.get(message.id);
+   messages.set(message.id,{...prior,...message,deliveredAt:receipt?.deliveredAt??message.deliveredAt??prior?.deliveredAt,readAt:receipt?.readAt??message.readAt??prior?.readAt});
+ }
+ const history=el('chatMessages');
+ const {scrollHeight,scrollTop,clientHeight}=history;
+ const atBottom=scrollHeight-scrollTop-clientHeight<24;
+ const unreadIds=new Set(chatUnread.map(m=>m.id));
+ visibleChatIds=[];
+ history.replaceChildren(...Array.from(messages.values(),m=>{
   const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
   if(m.attachment){
    const button=node('button','Скачать '+m.attachment.name+' ('+Math.ceil(m.attachment.size/1024)+' КБ)');
    button.type='button';button.onclick=()=>downloadAttachment(m.attachment);item.append(button);
   }else item.append(node('span',m.text));
-  item.append(node('small',new Date(m.time).toLocaleString()));
+  const receipt=m.from===chatSelf?' · '+(m.readAt?'Прочитано':m.deliveredAt?'Доставлено':'Отправлено'):'';
+  item.append(node('small',new Date(m.time).toLocaleString()+receipt));
+  if(m.to===chatSelf&&unreadIds.has(m.id))visibleChatIds.push({id:m.id,item});
   return item;
  }));
+ if(renderedDialog!==dialog||dialog?.initialPage||(!dialog?.prepended&&atBottom))history.scrollTop=history.scrollHeight;
+ else if(dialog?.prepended)history.scrollTop=scrollTop+history.scrollHeight-scrollHeight;
+ else history.scrollTop=scrollTop;
+ if(dialog){dialog.prepended=false;dialog.initialPage=false;}
+ renderedDialog=dialog;
+ const older=el('olderMessages');
+ older.hidden=!chatPaging||!dialog||Boolean(dialog.loaded&&dialog.before===null);
+ older.disabled=Boolean(dialog?.loading);
+ older.textContent=dialog?.loading?'Загружаем…':dialog?.loaded?'Загрузить предыдущие':'Загрузить историю';
+ const historyStatus=el('chatHistoryStatus');
+ historyStatus.textContent=dialog?.error||(!messages.size&&dialog?.loaded?'В диалоге пока нет сообщений.':'');
+ historyStatus.hidden=!historyStatus.textContent;
+ markVisibleChat();
  el('chatText').disabled=!peer;
  el('chatFile').disabled=!peer;
  el('sendChatFile').disabled=!peer||fileBusy;
  el('chatForm').querySelector('button').disabled=!peer;
  el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
 }
+el('olderMessages').onclick=()=>{if(dialog)loadDialog(dialog).catch(()=>{});};
+el('chatMessages').addEventListener('scroll',markVisibleChat);
 el('chatPeer').onchange=()=>renderChat().catch(()=>{});
 el('chatSearch').oninput=()=>renderChat().catch(()=>{});
 window.addEventListener('focus',()=>renderChat().catch(()=>{}));
@@ -292,7 +364,10 @@ el('chatForm').onsubmit=async event=>{
 };
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
- if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread))renderChat().catch(()=>{});
+ if(area==='session'&&dialog&&changes.chatReceipts){
+  for(const receipt of changes.chatReceipts.newValue??[])dialog.receipts.set(receipt.id,receipt);
+ }
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision))renderChat().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }

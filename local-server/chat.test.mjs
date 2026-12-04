@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {localChatStore,validateChatMessage,MAX_CHAT_LENGTH} from './chat.mjs';
 const seats=[{id:'one',enabled:true},{id:'two',enabled:true},{id:'off',enabled:false}];
 test('direct chats validate sender, recipient and content',()=>{
@@ -39,4 +40,22 @@ test('invalid on-disk history is not overwritten',async()=>{
   await assert.rejects(store.append(validateChatMessage({type:'chat-send',to:'two',text:'Hi'},'one',seats)));
   assert.equal(await readFile(path,'utf8'),'invalid JSON');
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('dialog pages stay ordered and private when other chats fill the recent history',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'cb-chat-page-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'messages.json');
+ const sequence=Array.from({length:65},(_,i)=>({id:randomUUID(),from:'one',to:'two',text:String(i),time:1}));
+ const other=Array.from({length:110},()=>({id:randomUUID(),from:'one',to:'three',text:'other',time:1}));
+ await writeFile(path,JSON.stringify([...sequence,...other]));
+ const store=localChatStore(path);
+ const first=await store.page('one','two');
+ assert.deepEqual(first.messages,sequence.slice(35));
+ await store.append({...sequence[0],id:randomUUID(),text:'new'});
+ const second=await store.page('one','two',first.before);
+ const last=await store.page('one','two',second.before);
+ assert.deepEqual([...last.messages,...second.messages,...first.messages],sequence);
+ assert.equal(last.before,null);
+ assert.deepEqual(await store.page('one','two',other[0].id),{messages:[],before:null});
 });

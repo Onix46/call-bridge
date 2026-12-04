@@ -47,6 +47,8 @@
 .chat-item{display:flex;flex-direction:column;gap:4px;max-width:90%;align-self:flex-start;background:#e7edf0;border-radius:9px;padding:8px 10px;overflow-wrap:anywhere;white-space:pre-wrap}
 .chat-item.own{align-self:flex-end;background:#e4f2e7}
 .chat-item small{font-size:10px;opacity:.65}
+.chat-history-button{margin:8px 0}
+.chat-history-button[hidden],#chatHistoryStatus[hidden]{display:none}
 #chatForm{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 #chatForm textarea{width:100%;box-sizing:border-box}
 body.call-window .chat-panel{display:none}

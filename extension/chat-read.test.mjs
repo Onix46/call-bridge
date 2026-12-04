@@ -15,3 +15,11 @@ test('new offline messages remain unread and reading another peer does not clear
  assert.deepEqual(restored.unread,[{id:'b',from:'two'},{id:'d',from:'one'}]);
  assert.deepEqual(markPeerRead(restored,'one',['a']).unread,restored.unread);
 });
+test('keeps unread messages outside the recent window and applies gateway read state',()=>{
+ const previous=reconcileUnread(null,messages,'self');
+ const peers=[{id:'one'},{id:'two'}];
+ assert.deepEqual(reconcileUnread(previous,[],'self',peers).unread,previous.unread);
+ const snapshot=[{...messages[0],readAt:1}];
+ assert.deepEqual(reconcileUnread(previous,snapshot,'self',peers).unread,[{id:'b',from:'two'}]);
+ assert.deepEqual(reconcileUnread(previous,snapshot,'self',[{id:'one'}]).unread,[]);
+});

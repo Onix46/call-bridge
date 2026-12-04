@@ -8,6 +8,8 @@
 <div class="toolbar"><h2>Сообщения коллегам</h2></div>
 <div class="chat-layout"><aside class="chat-sidebar"><h3>Коллеги</h3><input id="chatSearch" type="search" placeholder="Поиск коллег" aria-label="Поиск коллег"><div id="chatPeerList" aria-label="Список коллег"></div></aside><div class="chat-conversation"><select id="chatPeer" hidden aria-label="Сотрудник"></select><h3 id="chatPeerTitle">Выберите коллегу</h3>
 <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+<button id="olderMessages" type="button" class="chat-history-button" hidden>Загрузить предыдущие</button>
+<p id="chatHistoryStatus" role="status" class="muted" hidden></p>
 <form id="chatForm"><label for="chatText">Сообщение</label><textarea id="chatText" maxlength="2000" rows="2" placeholder="Написать сообщение…"></textarea><button type="submit" class="primary">Отправить</button></form>
 <label for="chatFile">Вложение (до 20 МБ)</label><input id="chatFile" type="file"><button id="sendChatFile" type="button">Отправить файл</button><p id="fileStatus" role="status" class="muted"></p><p id="chatStatus" class="muted" role="status"></p></div></div>
 </section><details><summary>Настройки рабочего места</summary>

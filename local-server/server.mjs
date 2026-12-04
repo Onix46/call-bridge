@@ -10,7 +10,7 @@ import {clientDirectory} from './clients.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
-import {localChatStore,validateChatMessage} from './chat.mjs';
+import {localChatStore,MAX_CHAT_HISTORY,validateChatMessage} from './chat.mjs';
 import {localFileStore,MAX_FILE_BYTES,safeFileName} from './chat-files.mjs';
 import {dirname,join} from 'node:path';
 import {startAdmin} from './admin.mjs';
@@ -31,7 +31,8 @@ function chatPath(settings){
  if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return 'chat-data/unactivated/messages.json';
  return 'chat-data/'+id+'/messages.json';
 }
-let chat=localChatStore(chatPath(storedLicense));
+let chatScope=chatPath(storedLicense);
+let chat=localChatStore(chatScope);
 let files=localFileStore(join(dirname(chatPath(storedLicense)),'files'));
 await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
 const seen=new Map();
@@ -42,8 +43,11 @@ const MAX_CONCURRENT_TRANSFERS=4;
 
 function enabledSeats(){return config.workstations.filter(w=>w.enabled!==false);}
 function chatPeers(){return enabledSeats().map(({id,name})=>({id,name:name||id}));}
+function chatAuthorized(client){
+ return client.readyState===WebSocket.OPEN&&client.workstation&&authenticate(config.workstations,client.deviceToken)?.id===client.workstation&&canDeliver(client.workstation);
+}
 function sendChat(client,payload){
- if(client.readyState===WebSocket.OPEN && client.workstation && authenticate(config.workstations,client.deviceToken)?.id===client.workstation && canDeliver(client.workstation))
+ if(chatAuthorized(client))
   client.send(JSON.stringify(payload));
 }
 async function chatHistory(client){
@@ -54,17 +58,45 @@ async function chatHistory(client){
  if(history!==chat)return;
  const allowed=new Set(chatPeers().map(w=>w.id));
  messages=messages.filter(m=>allowed.has(m.from)&&allowed.has(m.to));
- sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation});
+ sendChat(client,{type:'chat-history',peers:chatPeers().filter(w=>w.id!==client.workstation),messages,self:client.workstation,scope:chatScope});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
  let data;try{data=JSON.parse(raw);}catch{return;}
- if(data?.type!=='chat-send')return;
+ if(!data||!chatAuthorized(client))return;
  const requestId=typeof data.requestId==='string'&&/^[a-f0-9-]{36}$/.test(data.requestId)?data.requestId:undefined;
  const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
- const message=validateChatMessage(data,client.workstation,config.workstations);
- if(!message || authenticate(config.workstations,client.deviceToken)?.id!==client.workstation || !canDeliver(client.workstation)){reject('Недопустимый получатель или сообщение');return;}
  const history=chat;
+ const peerAllowed=id=>id!==client.workstation&&config.workstations.some(w=>w.id===id&&w.enabled!==false);
+ if(data.type==='chat-page'){
+  if(!requestId||!peerAllowed(data.peer)||(data.before!==undefined&&(typeof data.before!=='string'||!/^[a-f0-9-]{36}$/.test(data.before)))){reject('История диалога недоступна');return;}
+  try{
+   const page=await history.page(client.workstation,data.peer,data.before);
+   if(history===chat&&peerAllowed(data.peer))sendChat(client,{type:'chat-page',requestId,...page});
+  }catch{reject('Не удалось загрузить историю диалога');}
+  return;
+ }
+ if(data.type==='chat-receipt'){
+  if(!Array.isArray(data.ids)||!data.ids.length||data.ids.length>MAX_CHAT_HISTORY||data.ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))||typeof data.read!=='boolean')return;
+  try{
+   const changed=await history.receipt(client.workstation,data.ids,data.read,from=>history===chat&&chatAuthorized(client)&&peerAllowed(from));
+   if(history!==chat||!chatAuthorized(client))return;
+   const bySender=new Map();
+   for(const {id,from,deliveredAt,readAt} of changed){
+    if(!peerAllowed(from))continue;
+    if(!bySender.has(from))bySender.set(from,[]);
+    bySender.get(from).push({id,deliveredAt,readAt});
+   }
+   for(const target of sockets.clients){
+    const receipts=bySender.get(target.workstation);
+    if(receipts)sendChat(target,{type:'chat-receipts',receipts});
+   }
+  }catch{reject('Не удалось сохранить статус сообщения');}
+  return;
+ }
+ if(data.type!=='chat-send')return;
+ const message=validateChatMessage(data,client.workstation,config.workstations);
+ if(!message){reject('Недопустимый получатель или сообщение');return;}
  try{await history.append(message);}catch{reject('Не удалось сохранить сообщение');return;}
  if(history!==chat||authenticate(config.workstations,client.deviceToken)?.id!==message.from||!canDeliver(message.from)||!config.workstations.some(w=>w.id===message.to&&w.enabled!==false))return;
  sendChat(client,{type:'chat-accepted',requestId,id:message.id});
@@ -247,7 +279,8 @@ let deviceFlow=null;
 
 function signOut() {
  clearActivation();
- chat=localChatStore(chatPath(null));
+  chatScope=chatPath(null);
+  chat=localChatStore(chatScope);
  files=localFileStore(join(dirname(chatPath(null)),'files'));
  onboarding?.stop();
  licensing=null;
@@ -262,7 +295,8 @@ function signOut() {
 function installLicense(settings){
  const next=createLicenseClient(settings);
  saveActivation(settings);
- chat=localChatStore(chatPath(settings));
+  chatScope=chatPath(settings);
+  chat=localChatStore(chatScope);
  files=localFileStore(join(dirname(chatPath(settings)),'files'));
  licensing=next;
  onboarding=onboardingReporter(settings);
@@ -271,7 +305,18 @@ function installLicense(settings){
  reportSetup();
  return {activated:true};
 }
-startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);reportSetup();},clients,pairing,{
+startAdmin(()=>config,next=>{
+ const priorPeers=JSON.stringify(chatPeers());
+ pairing.invalidate();
+ config=next;
+ const peersChanged=priorPeers!==JSON.stringify(chatPeers());
+ for(const c of sockets.clients){
+  if(c.workstation&&!authenticate(config.workstations,c.deviceToken))c.terminate();
+  else if(peersChanged&&chatAuthorized(c))void chatHistory(c);
+ }
+ for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);
+ reportSetup();
+},clients,pairing,{
  setup:()=>{
   const phones=recentlySeenPhones();
   const workstations=activeWorkstations();
