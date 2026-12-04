@@ -282,10 +282,11 @@ el('chatForm').onsubmit=async event=>{
  const to=el('chatPeer').value,text=el('chatText').value.trim();
  if(!to||!text)return;
  const button=el('chatForm').querySelector('button');button.disabled=true;
+ el('chatStatus').textContent='Отправляем…';
  try{
   const result=await chrome.runtime.sendMessage({type:'chat-send',to,text});
   if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
-  el('chatText').value='';el('chatStatus').textContent='Отправляем…';
+  if(el('chatText').value.trim()===text&&el('chatPeer').value===to)el('chatText').value='';el('chatStatus').textContent='Сохранено на локальном шлюзе';
  }catch(error){el('chatStatus').textContent=error.message||'Ошибка отправки';}
  finally{button.disabled=false;}
 };
