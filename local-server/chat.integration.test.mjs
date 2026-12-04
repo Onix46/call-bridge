@@ -34,9 +34,11 @@ test('two authenticated workstations exchange durable local private messages',as
  a.socket.send(JSON.stringify({type:'chat-send',to:'disabled',text:'not allowed'}));
  await wait(()=>a.frames.some(m=>m.type==='chat-error'));
  assert.equal(b.frames.some(m=>m.type==='chat-message'),false);
- a.socket.send(JSON.stringify({type:'chat-send',to:'two',text:'Hello local'}));
+ const textRequest=randomUUID();
+ a.socket.send(JSON.stringify({type:'chat-send',to:'two',text:'Hello local',requestId:textRequest}));
  await wait(()=>a.frames.some(m=>m.type==='chat-message')&&b.frames.some(m=>m.type==='chat-message'));
  const posted=b.frames.find(m=>m.type==='chat-message').message;
+ assert.deepEqual(a.frames.find(m=>m.type==='chat-accepted'),{type:'chat-accepted',requestId:textRequest,id:posted.id});
  assert.equal(posted.text,'Hello local');assert.equal(posted.from,'one');assert.equal(posted.to,'two');
  b.socket.terminate();
  const reconnected=await connect(two);
