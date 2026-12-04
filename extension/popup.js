@@ -185,7 +185,8 @@ async function render(){
  }));
 }
 
-let fileBusy=false;
+let fileBusy=false,pendingUpload=null;
+el('chatFile').addEventListener('change',()=>{pendingUpload=null;});
 async function attachmentRequest(path,options={}){
  const {address,token}=await chrome.storage.local.get(['address','token']);
  const {connected}=await chrome.storage.session.get('connected');
@@ -217,10 +218,12 @@ el('sendChatFile').onclick=async()=>{
  const file=el('chatFile').files[0],to=el('chatPeer').value,status=el('fileStatus');
  if(!to||!file){status.textContent='Выберите коллегу и файл';return;}
  if(!file.size||file.size>20*1024*1024){status.textContent='Размер файла должен быть от 1 байта до 20 МБ';return;}
+ if(!pendingUpload||pendingUpload.file!==file||pendingUpload.to!==to)pendingUpload={file,to,id:crypto.randomUUID()};
+ const attempt=pendingUpload;
  fileBusy=true;el('sendChatFile').disabled=true;status.textContent='Передаём файл…';
  try{
-  await attachmentRequest('/chat-files',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to)},body:file});
-  el('chatFile').value='';status.textContent='Файл сохранён на локальном шлюзе';
+  await attachmentRequest('/chat-files',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to),'X-Upload-Id':attempt.id},body:file});
+  if(pendingUpload===attempt){pendingUpload=null;el('chatFile').value='';}status.textContent='Файл сохранён на локальном шлюзе';
  }catch(error){status.textContent=error.message||'Ошибка передачи';}
  finally{fileBusy=false;el('sendChatFile').disabled=!el('chatPeer').value;}
 };
