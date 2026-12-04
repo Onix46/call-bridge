@@ -25,7 +25,7 @@ const canDeliver=id=>licensing?licensing.valid(id):development;
 const clients = clientDirectory();
 try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
-const sockets=new WebSocketServer({noServer:true,maxPayload:8192});
+const sockets=new WebSocketServer({noServer:true,maxPayload:16384});
 function chatPath(settings){
  const id=settings?.installation;
  if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return 'chat-data/unactivated/messages.json';
@@ -60,11 +60,14 @@ async function chatHistory(client){
 async function chatMessage(client,raw){
  let data;try{data=JSON.parse(raw);}catch{return;}
  if(data?.type!=='chat-send')return;
+ const requestId=typeof data.requestId==='string'&&/^[a-f0-9-]{36}$/.test(data.requestId)?data.requestId:undefined;
+ const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
  const message=validateChatMessage(data,client.workstation,config.workstations);
- if(!message || !canDeliver(client.workstation)){sendChat(client,{type:'chat-error',error:'Недопустимый получатель или сообщение'});return;}
+ if(!message || authenticate(config.workstations,client.deviceToken)?.id!==client.workstation || !canDeliver(client.workstation)){reject('Недопустимый получатель или сообщение');return;}
  const history=chat;
- try{await history.append(message);}catch{sendChat(client,{type:'chat-error',error:'Не удалось сохранить сообщение'});return;}
+ try{await history.append(message);}catch{reject('Не удалось сохранить сообщение');return;}
  if(history!==chat||authenticate(config.workstations,client.deviceToken)?.id!==message.from||!canDeliver(message.from)||!config.workstations.some(w=>w.id===message.to&&w.enabled!==false))return;
+ sendChat(client,{type:'chat-accepted',requestId,id:message.id});
  for(const target of sockets.clients){
   if(target.workstation===message.from||target.workstation===message.to)sendChat(target,{type:'chat-message',message});
  }
