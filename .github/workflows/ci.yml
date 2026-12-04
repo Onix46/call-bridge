@@ -1,5 +1,14 @@
 name: Prototype checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review]
+concurrency:
+  group: prototype-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   gateway:
     runs-on: ubuntu-latest
@@ -25,7 +34,7 @@ jobs:
       - run: node --test extension/*.test.mjs scripts/crx3.test.mjs
       - run: |
           mkdir widget-package
-          cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/icon.png widget-package/
+          cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/chat-read.mjs extension/icon.png widget-package/
       - uses: actions/upload-artifact@v4
         with:
           name: call-bridge-widget
