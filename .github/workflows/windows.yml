@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 jobs:
   package:
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, x64, callbridge-build]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Install Inno Setup 6 on the Windows runner before starting this workflow.' }
           ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
       - name: Check network preparation script syntax
         shell: pwsh
