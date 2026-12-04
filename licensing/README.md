@@ -22,3 +22,14 @@ Apply migration 004 on existing DB. Enable CB_BILLING_TEST_ENABLED=1 only on an 
 
 ## 0.14.0 test upgrades
 periods=0 purchases the difference between current and requested total seats for remaining subscription seconds at current tariff, rounded up to kopeck. Existing expiry unchanged; quote frozen for at most 30 minutes and never past subscription expiry. Active decreases not supported. Policy provisional and test-only. Owner shows recent orders and event counts, not actual revenue. No schema migration required.
+
+## Import a complete pilot release
+
+Verify the Windows, Android and widget packages from one commit and approve the SHA-256 and size of each ZIP in `PilotArtifacts.php`. From the deployment checkout, an operator with access to the private package directory can run:
+
+```bash
+php licensing/bin/import-pilot-release.php "$APPROVED_SHA" "$CB_PILOT_PACKAGES_DIR" windows.zip android.zip widget.zip
+```
+
+The command accepts an approved Windows archive containing one `CallBridge-Setup-<version>-x64.exe`, an approved Android archive containing one `app-debug.apk` and the approved widget ZIP. The three approvals must identify the supplied commit. The installer filenames served by the site stay the same. The catalog changes in one operation after all files have been verified and staged. For a single pilot archive, the owner can still use the existing upload page.
+
