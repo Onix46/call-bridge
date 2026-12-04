@@ -20,7 +20,13 @@ async function connect(){
  }
  if(ready&&m.type==='chat-message'&&m.message){
   const {chatMessages=[]}=await chrome.storage.session.get('chatMessages');
-  if(!chatMessages.some(x=>x.id===m.message.id))await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatError:''});
+  if(chatMessages.some(x=>x.id===m.message.id))return;
+  const {chatSelf}=await chrome.storage.session.get('chatSelf');
+  if(socket!==ws||generation!==epoch)return;
+  await chrome.storage.session.set({chatMessages:[...chatMessages,m.message].slice(-100),chatError:''});
+  if(m.message.to===chatSelf&&generation===epoch){
+   await chrome.notifications.create('chat:'+m.message.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое сообщение',message:'Откройте виджет, чтобы прочитать сообщение коллеги.'}).catch(()=>{});
+  }
   return;
  }
  if(ready&&m.type==='chat-error'){await chrome.storage.session.set({chatError:String(m.error||'Ошибка отправки')});return;}
@@ -50,6 +56,10 @@ async function connect(){
 async function clearNotifications(){const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));}
 chrome.notifications.onClicked.addListener(id=>{
  chrome.notifications.clear(id).catch(()=>{});
+ if(id.startsWith('chat:')){
+  (async()=>{try{await chrome.action.openPopup();}catch{await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')});}})().catch(()=>{});
+  return;
+ }
  enqueue(()=>showCallWindow(chrome,{focusExisting:true})).catch(async()=>{
   try{await chrome.action.openPopup();}catch{await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')});}
  }).catch(()=>{});
