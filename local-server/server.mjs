@@ -72,7 +72,7 @@ async function chatHistory(client){
  const allowed=new Set(chatPeers().map(w=>w.id));
  messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
  const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
- sendChat(client,{type:'chat-history',peers,messages,self:client.workstation,scope:chatScope,groups:true});
+ sendChat(client,{type:'chat-history',peers,messages,self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),cards:true});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
@@ -82,6 +82,19 @@ async function chatMessage(client,raw){
  const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
  const history=chat;
  const peerAllowed=id=>id!==client.workstation&&(isGroup(id)?history.hasGroup(id,client.workstation):enabledSeat(id));
+ if(data.type==='chat-task-create'||data.type==='chat-task-update'){
+  if(!requestId)return;
+  const authorized=()=>history===chat&&chatAuthorized(client);
+  try{
+   const task=data.type==='chat-task-create'?
+    await history.createTask(data,client.workstation,id=>authorized()&&enabledSeat(id)):
+    await history.changeTask(data,client.workstation,authorized);
+   if(!authorized())return;
+   for(const target of sockets.clients)if(target.workstation===task.from||target.workstation===task.to)sendChat(target,{type:'chat-task',task});
+   sendChat(client,{type:'chat-task-saved',requestId,id:task.id});
+  }catch{reject('Не удалось сохранить поручение. Проверьте поля и текущий статус.');}
+  return;
+ }
  if(data.type==='chat-group-save'){
   if(!requestId)return;
   try{
@@ -128,7 +141,7 @@ async function chatMessage(client,raw){
  }
  if(data.type!=='chat-send')return;
  const group=isGroup(data.to);
- const text=group?cleanChatText(data.text):null;
+ const text=group&&data.card===undefined?cleanChatText(data.text):null;
  let message=group?(text&&{id:randomUUID(),from:client.workstation,to:data.to,text,time:Date.now()}):validateChatMessage(data,client.workstation,config.workstations);
  if(!message){reject('Недопустимый получатель или сообщение');return;}
  try{
