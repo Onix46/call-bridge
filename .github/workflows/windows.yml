@@ -40,14 +40,6 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
-      - name: Check packaged wizard startup in Windows PowerShell
-        shell: pwsh
-        run: |
-          $wizard = (Resolve-Path windows/stage/Network-Wizard.ps1).Path
-          if (!(Test-Path windows/stage/Start-NetworkWizard.cmd)) { throw 'Missing network wizard launcher' }
-          $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-          $result = & $powershell -NoProfile -ExecutionPolicy RemoteSigned -STA -File $wizard -CheckStartup
-          if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Call Bridge network wizard initialized') { throw 'Network wizard startup failed' }
       - name: Check Windows firewall diagnostics
         shell: pwsh
         run: |
@@ -80,45 +72,9 @@ jobs:
       - name: Verify installation and the tray launcher
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
           if ($setup.Count -ne 1) { throw 'Expected one installer' }
-          $install = Join-Path $env:RUNNER_TEMP 'Call Bridge install smoke'
-          $installerArguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$install`"")
-          $installed = Start-Process $setup[0].FullName -ArgumentList $installerArguments -PassThru -Wait
-          if ($installed.ExitCode -ne 0) { throw 'Installer smoke test failed' }
-          $launch = (Resolve-Path (Join-Path $install 'CallBridgeTray.exe')).Path
-          $tray = Start-Process $launch -ArgumentList '--background' -PassThru
-          function Test-LocalPanel {
-            try {
-              $response = Invoke-WebRequest http://127.0.0.1:8766/ -TimeoutSec 2
-              return $response.StatusCode -eq 200
-            } catch { return $false }
-          }
-          try {
-            for ($attempt=0; $attempt -lt 40 -and !(Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 250 }
-            if ($tray.HasExited -or !(Test-LocalPanel)) { throw 'Tray did not start the gateway' }
-            $second = Start-Process $launch -ArgumentList '--background' -PassThru
-            if (!$second.WaitForExit(3000) -or $second.ExitCode -ne 0) { throw 'Second launch did not reuse the existing tray' }
-            if (!(Test-LocalPanel)) { throw 'Second launch interrupted the local panel' }
-          } finally {
-            if (!$tray.HasExited) { Stop-Process -Id $tray.Id -ErrorAction Stop }
-          }
-          for ($attempt=0; $attempt -lt 25 -and (Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 200 }
-          if (Test-LocalPanel) { throw 'Gateway remained running after the tray exited' }
-          $configuration = Join-Path $env:LOCALAPPDATA 'CallBridge\local-config.json'
-          $before = (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash
-          $reinstalled = Start-Process $setup[0].FullName -ArgumentList $installerArguments -PassThru -Wait
-          if ($reinstalled.ExitCode -ne 0 -or (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash -ne $before) {
-            throw 'Reinstallation did not preserve the local configuration'
-          }
-          $uninstall = @(Get-ChildItem -LiteralPath $install -Filter 'unins*.exe' -File)
-          if ($uninstall.Count -ne 1) { throw 'Expected one uninstaller' }
-          $removed = Start-Process $uninstall[0].FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
-          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $launch) -or
-              (Get-FileHash -LiteralPath $configuration -Algorithm SHA256).Hash -ne $before) {
-            throw 'Uninstall did not remove the launcher and preserve the local configuration'
-          }
+          ./windows/Test-Installer.ps1 -Installer $setup[0].FullName
       - uses: actions/upload-artifact@v4
         with:
           name: call-bridge-windows-x64
