@@ -36,6 +36,10 @@ export function localChatStore(path='chat-messages.json') {
     (peer===undefined||m.from===peer||m.to===peer)&&
     workstations.some(w=>w.id===(m.from===workstation?m.to:m.from)&&w.enabled!==false)).slice(-MAX_CHAT_HISTORY);
   },
+  async findUpload(from,requestId){
+   await load();
+   return messages.find(m=>m.from===from&&m.uploadRequestId===requestId)??null;
+  },
   async append(message) {
    const job=queue.then(async()=>{
     await load();
