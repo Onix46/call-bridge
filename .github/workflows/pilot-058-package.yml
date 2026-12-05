@@ -1,0 +1,82 @@
+name: Build Call Bridge 0.58.0 candidate
+on:
+  push:
+    branches: [build/pilot-058]
+    paths: [.github/workflows/pilot-058-package.yml]
+permissions:
+  contents: read
+env:
+  SOURCE_SHA: 343275e68e97b3922543e92a0996e9582a4229f9
+jobs:
+  windows:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 343275e68e97b3922543e92a0996e9582a4229f9
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          architecture: x64
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA) { throw 'Unexpected source commit.' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pilot-exe
+          path: windows/output/CallBridge-Setup-0.58.0-x64.exe
+          if-no-files-found: error
+  bundle:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 343275e68e97b3922543e92a0996e9582a4229f9
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, pdo_mysql, sodium
+          coverage: none
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-pilot-exe
+          path: ${{ runner.temp }}/cb-input
+      - name: Build and verify Android pilot APK and widget
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p "$RUNNER_TEMP/cb-input/widget"
+          gradle -p android assembleDebug
+          for entry in manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png; do
+            git show "$SOURCE_SHA:extension/$entry" > "$RUNNER_TEMP/cb-input/widget/$entry"
+          done
+          (cd "$RUNNER_TEMP/cb-input/widget" && zip -X -q ../widget.zip manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png)
+          apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+          tools="$ANDROID_HOME/build-tools"
+          aapt="$(find "$tools" -name aapt -type f | sort -V | tail -1)"
+          "$(dirname "$aapt")/apksigner" verify --verbose --print-certs "$apk"
+          php scripts/prepare-pilot-release.php "$SOURCE_SHA" "$RUNNER_TEMP/cb-input/CallBridge-Setup-0.58.0-x64.exe" "$apk" "$RUNNER_TEMP/cb-input/widget.zip" "$aapt" "$RUNNER_TEMP/cb-candidate"
+          (cd "$RUNNER_TEMP/cb-candidate" && sha256sum windows.zip android.zip widget.zip candidate.json > SHA256SUMS)
+      - name: Upload candidate for verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-pilot-058-candidate
+          path: ${{ runner.temp }}/cb-candidate/
+          if-no-files-found: error
