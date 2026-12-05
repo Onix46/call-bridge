@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 71cd2e8d8c2cd27f51bc6169b66e5e5ef8cd620f
+          ref: fbb8275956e0a8c44de91ece54886737f7b714fc
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -21,3 +21,26 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund @playwright/test@1.57.0
       - run: npx playwright install --with-deps chromium
       - run: xvfb-run -a node scripts/messenger-browser-smoke.mjs extension
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fbb8275956e0a8c44de91ece54886737f7b714fc
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p android assembleDebug
+      - name: Verify the Android package
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/cb-android-badging.txt"
+          grep -F "package: name='ru.callbridge.app' versionCode='13' versionName='0.52.6'" "$RUNNER_TEMP/cb-android-badging.txt"
+          "$(dirname "$aapt")/apksigner" verify "$apk"
