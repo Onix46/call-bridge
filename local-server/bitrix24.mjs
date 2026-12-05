@@ -3,10 +3,17 @@ import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:f
 import {join} from 'node:path';
 import {normalize} from './routing.mjs';
 
-export const bitrix24Fields = [
- {id:'bitrix24:name',label:'Контакт в Битрикс24'},
- {id:'bitrix24:id',label:'ID в Битрикс24'},
-];
+const contact = {
+ key:'CONTACT', entityTypeId:3, path:'contact',
+ fields:[{id:'bitrix24:name',label:'Контакт в Битрикс24'},{id:'bitrix24:id',label:'ID в Битрикс24'}],
+ select:['id','name','lastName'],
+};
+const lead = {
+ key:'LEAD', entityTypeId:1, path:'lead',
+ fields:[{id:'bitrix24:lead-name',label:'Лид в Битрикс24'},{id:'bitrix24:lead-id',label:'ID лида в Битрикс24'}],
+ select:['id','title','name','lastName'],
+};
+export const bitrix24Fields = [...contact.fields,...lead.fields];
 
 function webhookUrl(value) {
  try {
@@ -46,10 +53,28 @@ async function request(url, method, params, signal) {
  }
 }
 
-function contactList(url, ids, signal) {
- return request(url, 'crm.item.list', {
-  entityTypeId:3, filter:{id:ids}, select:['id','name','lastName'],
+async function crmItems(url, entity, ids, signal) {
+ const result = await request(url, 'crm.item.list', {
+  entityTypeId:entity.entityTypeId, filter:{id:ids}, select:entity.select,
  }, signal);
+ if(!Array.isArray(result?.items)) throw Error('Битрикс24 вернул неожиданный ответ.');
+ return result.items;
+}
+
+function matchedIds(matches, entity) {
+ const values = matches?.[entity.key];
+ if(!Array.isArray(values)) return [];
+ return [...new Set(values.map(String).filter(id=>/^[1-9]\d{0,14}$/.test(id)))].slice(0,5);
+}
+
+function card(item, entity, origin) {
+ const id = String(item.id);
+ const fullName = [item.name,item.lastName].filter(value=>typeof value==='string').join(' ').trim();
+ const title = entity === lead && typeof item.title === 'string' ? item.title.trim() : '';
+ return {
+  fields:[{...entity.fields[0],value:(title || fullName).slice(0,160)},{...entity.fields[1],value:id}],
+  crmUrl:new URL('/crm/'+entity.path+'/details/'+id+'/',origin).href,
+ };
 }
 
 export function bitrix24Connection(directory) {
@@ -78,8 +103,12 @@ export function bitrix24Connection(directory) {
    const file = configFile();
    if(!folder || !file) throw Error('Сначала активируйте Call Bridge Server.');
    const url = webhookUrl(value);
-   const result = await contactList(url,[0],AbortSignal.timeout(4000));
-   if(!Array.isArray(result?.items)) throw Error('Битрикс24 вернул неожиданный ответ.');
+   const signal = AbortSignal.timeout(4000);
+   try {
+    await Promise.any([crmItems(url,contact,[0],signal),crmItems(url,lead,[0],signal)]);
+   } catch {
+    throw Error('Битрикс24 не подтвердил право чтения контактов или лидов.');
+   }
    if(configFile() !== file) throw Error('Аккаунт установки изменился. Повторите настройку.');
    mkdirSync(folder,{recursive:true,mode:0o700});
    const temporary = file + '.' + randomUUID() + '.tmp';
@@ -103,19 +132,16 @@ export function bitrix24Connection(directory) {
    pending++;
    try {
     const signal = AbortSignal.timeout(1500);
-    const matches = await request(url,'crm.duplicate.findbycomm',{
-     entity_type:'CONTACT',type:'PHONE',values:['+' + phone],
-    },signal);
-    const ids = [...new Set((Array.isArray(matches?.CONTACT) ? matches.CONTACT : [])
-     .map(String).filter(id=>/^[1-9]\d{0,14}$/.test(id)))].slice(0,5);
-    if(!ids.length) return [];
-    const result = await contactList(url,ids,signal);
-    if(!Array.isArray(result?.items) || savedWebhook()?.href !== url.href) return [];
-    return result.items.filter(item=>item && ids.includes(String(item.id))).slice(0,5).map(item=>({
-     fields:bitrix24Fields.map((field,index)=>({...field,value:index ?
-      String(item.id) : [item.name,item.lastName].filter(value=>typeof value==='string').join(' ').trim().slice(0,160)})),
-     crmUrl:new URL('/crm/contact/details/' + item.id + '/',url.origin).href,
-    }));
+    const matches = await request(url,'crm.duplicate.findbycomm',{type:'PHONE',values:['+' + phone]},signal);
+    for(const entity of [contact,lead]) {
+     const ids = matchedIds(matches,entity);
+     if(!ids.length) continue;
+     const items = await crmItems(url,entity,ids,signal).catch(()=>[]);
+     if(savedWebhook()?.href !== url.href) return [];
+     const visible = items.filter(item=>item && ids.includes(String(item.id))).slice(0,5);
+     if(visible.length) return visible.map(item=>card(item,entity,url.origin));
+    }
+    return [];
    } catch {
     return [];
    } finally {

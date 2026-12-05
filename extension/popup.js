@@ -214,16 +214,18 @@ async function renderDisplaySettings(){
  }));
 }
 
-function bitrixContactLink(call, fields){
- const id=fields.find(field=>field.id==='bitrix24:id')?.value;
- if(!id)return null;
- const contact=call.clients?.find(item=>item.fields?.some(field=>field.id==='bitrix24:id'&&field.value===id));
- if(typeof contact?.crmUrl!=='string')return null;
+function bitrixCardLink(call, fields){
+ const identity=fields.find(field=>field.id==='bitrix24:id'||field.id==='bitrix24:lead-id');
+ if(!identity)return null;
+ const {id:fieldId,value:id}=identity;
+ const entity=fieldId==='bitrix24:id'?'contact':'lead';
+ const card=call.clients?.find(item=>item.fields?.some(field=>field.id===fieldId&&field.value===id));
+ if(typeof card?.crmUrl!=='string')return null;
  let url;
- try{url=new URL(contact.crmUrl);}catch{return null;}
+ try{url=new URL(card.crmUrl);}catch{return null;}
  if(!url||url.protocol!=='https:'||url.port||url.username||url.password||url.search||url.hash||
     !/^[a-z0-9][a-z0-9-]*\.bitrix24\.(?:ru|com)$/.test(url.hostname)||
-    !/^[1-9]\d{0,14}$/.test(id)||url.pathname!=='/crm/contact/details/'+id+'/')return null;
+    !/^[1-9]\d{0,14}$/.test(id)||url.pathname!=='/crm/'+entity+'/details/'+id+'/')return null;
  const link=node('a','Открыть в Битрикс24');
  link.href=url.href;
  link.target='_blank';
@@ -250,7 +252,7 @@ async function render(){
   for(const client of fields.clients){
    const details=node('div',undefined,'client');
    details.append(...client.map(callField));
-   const link=bitrixContactLink(call,client);
+   const link=bitrixCardLink(call,client);
    if(link)details.append(link);
    if(chatCards&&windowMode==='full'){
     const phone=fields.basic.find(field=>field.id==='phone');
