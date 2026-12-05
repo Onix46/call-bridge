@@ -30,7 +30,8 @@ async function evaluateReminders(){
  if(!Array.isArray(chatTasks)||!chatSelf||!chatScope||socket!==authenticatedSocket)return;
  const generation=epoch,scope=JSON.stringify([chatScope,chatSelf]);
  const {taskReminderState}=await chrome.storage.local.get('taskReminderState');
- const sent=new Set(taskReminderState?.scope===scope?taskReminderState.sent:[]);
+ const taskIds=new Set(chatTasks.map(task=>task.id));
+ const sent=new Set(taskReminderState?.scope===scope?taskReminderState.sent.filter(id=>taskIds.has(id)):[]);
  const eligible=chatTasks.filter(task=>task.to===chatSelf&&task.status!=='done'&&task.remind&&Number.isSafeInteger(task.dueAt));
  for(const task of eligible){
   if(generation!==epoch||socket!==authenticatedSocket)return;
@@ -86,7 +87,7 @@ async function connect(){
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
   const state={...reconcileUnread(previous,m.messages,m.self,m.peers,m.unread),scope};
   await chrome.storage.local.set({chatReadState:state});
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatScope:scope,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatNote:m.notes??null,chatCards:m.cards===true,chatReceipts:[]});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatScope:scope,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatNote:m.notes??null,chatTemplates:m.templates??null,chatCards:m.cards===true,chatReceipts:[]});
   await evaluateReminders();
   confirmIncoming(ws,m.messages,m.self,state);
   if(Array.isArray(m.unread)){
@@ -146,9 +147,21 @@ async function connect(){
   if(existing&&existing.revision>=m.task.revision)return;
   await chrome.storage.session.set({chatTasks:[...chatTasks.filter(task=>task.id!==m.task.id),m.task]});
   await evaluateReminders();
-  if(!existing&&m.task.to===chatSelf&&m.task.from!==chatSelf){
+  if(!existing&&!m.recurringOccurrence&&m.task.to===chatSelf&&m.task.from!==chatSelf){
    await chrome.notifications.create('chat:task:'+m.task.id,{type:'basic',iconUrl:'icon.png',title:'Call Bridge · Новое поручение',message:'Откройте раздел «Поручения» в мессенджере.'}).catch(()=>{});
   }
+  return;
+ }
+ if(ready&&m.type==='chat-repeat-stopped'){
+  const {chatTasks}=await chrome.storage.session.get('chatTasks');
+  if(Array.isArray(chatTasks)&&socket===ws&&generation===epoch){
+   await chrome.storage.session.set({chatTasks:chatTasks.map(task=>task.seriesId===m.id?{...task,repeatActive:false}:task)});
+  }
+  return;
+ }
+ if(ready&&m.type==='chat-workspace-result'&&pendingChat.get(m.requestId)?.ws===ws){
+  if(Array.isArray(m.templates))await chrome.storage.session.set({chatTemplates:m.templates});
+  finishChat(m.requestId,{ok:true,outcome:m.outcome});
   return;
  }
  if(ready&&m.type==='chat-note-saved'&&pendingChat.get(m.requestId)?.ws===ws){
@@ -187,7 +200,7 @@ async function connect(){
  socket=null;
  enqueue(async()=>{
   if(generation!==epoch||socket)return;
-  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
+  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,chatTemplates:null,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
  });
  };
  }catch{if(generation===epoch)await chrome.storage.session.set({connected:false,connectionProblem:'transport'});}
@@ -253,7 +266,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   return requestChat(message,reply,6000,'Шлюз не подтвердил запрос');
  }
- if(message?.type==='chat-task-create'||message?.type==='chat-task-update'){
+ if(['chat-task-create','chat-task-update','chat-task-stop-repeat','chat-template-change','call-outcome-read','call-outcome-save'].includes(message?.type)){
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   return requestChat(message,reply,8000,'Шлюз не подтвердил сохранение поручения');
  }

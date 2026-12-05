@@ -7,12 +7,22 @@
 <section id="workspace" hidden><div id="offline" class="notice" hidden><p id="connectionProblem" role="status"></p><button id="retryConnection">Повторить подключение</button></div><div id="chatLauncher" class="toolbar"><button id="openChatWindow" type="button" class="wide">Сообщения коллегам <span id="chatUnreadCount"></span></button><button type="button" id="openTasksWindow" hidden>Поручения</button><button type="button" id="openNotesWindow" hidden>Блокнот</button></div><div class="toolbar call-toolbar"><h1>Последние звонки</h1><div class="call-actions"><button id="openCallWindow" type="button">Открыть окно</button><button id="clear">Очистить</button></div></div><div id="calls"></div>
 <form id="callTaskForm" class="call-task-form" hidden>
  <h2>Поручение по звонку</h2>
+ <div id="callTaskTemplates" class="template-list"></div>
  <label for="callTaskAssignee">Исполнитель</label><select id="callTaskAssignee" required></select>
  <label for="callTaskTitle">Название</label><input id="callTaskTitle" required maxlength="120">
  <label for="callTaskDetails">Описание</label><textarea id="callTaskDetails" rows="2" maxlength="1200"></textarea>
  <label for="callTaskDue">Срок</label><input id="callTaskDue" type="datetime-local">
+ <label for="callTaskRepeat">Повтор</label><select id="callTaskRepeat"><option value="">Без повтора</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option><option value="monthly">Каждый месяц</option></select>
  <label class="reminder-switch"><input id="callTaskRemind" type="checkbox" role="switch"> Напомнить в срок</label>
- <div class="toolbar"><button type="submit" class="primary">Создать</button><button type="button" id="cancelCallTask">Отмена</button></div>
+ <div class="toolbar"><button type="submit" class="primary">Создать</button><button type="button" id="saveCallTaskTemplate">Сохранить шаблон</button><button type="button" id="cancelCallTask">Отмена</button></div>
+</form>
+<form id="callOutcomeForm" class="call-task-form" hidden>
+ <h2>Итог разговора</h2>
+ <p id="previousCallOutcome" class="muted" hidden></p>
+ <div id="callOutcomeTemplates" class="template-list"></div>
+ <label for="callOutcomeText">О чём договорились</label><textarea id="callOutcomeText" rows="3" maxlength="1200" required></textarea>
+ <div class="toolbar"><button type="submit" class="primary">Сохранить итог</button><button type="button" id="saveOutcomeTemplate">Сохранить как шаблон</button><button type="button" id="closeCallOutcome">Закрыть</button></div>
+ <p id="callOutcomeStatus" role="status" class="muted"></p>
 </form>
 <p id="callActionStatus" role="status" class="muted" hidden></p><p id="empty">Звонков пока нет.</p><p class="muted history-note">Последние 20 звонков — только в текущем сеансе браузера.</p><section class="chat-panel" aria-label="Личный чат">
 <div class="toolbar"><h2>Сообщения коллегам</h2><button id="toggleTasks" type="button" aria-controls="chatTaskPanel" aria-expanded="false" hidden>Поручения</button><button id="toggleNotes" type="button" aria-controls="personalNotes" aria-expanded="false" hidden>Блокнот</button></div>
@@ -27,14 +37,18 @@
 <section id="chatTaskPanel" aria-label="Поручения" hidden>
  <details id="taskComposer"><summary>Новое поручение</summary>
   <form id="chatTaskForm">
+   <div id="taskTemplates" class="template-list"></div>
    <label for="taskAssignee">Исполнитель</label><select id="taskAssignee" required></select>
    <label for="taskTitle">Название</label><input id="taskTitle" required maxlength="120">
    <label for="taskDescription">Описание</label><textarea id="taskDescription" rows="2" maxlength="1200"></textarea>
-   <label for="taskDue">Срок</label><input id="taskDue" type="date">
-   <button type="submit" class="primary">Назначить</button>
+   <label for="taskDue">Срок</label><input id="taskDue" type="datetime-local">
+   <label for="taskRepeat">Повтор</label><select id="taskRepeat"><option value="">Без повтора</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option><option value="monthly">Каждый месяц</option></select>
+   <label class="reminder-switch"><input id="taskRemind" type="checkbox" role="switch"> Напомнить в срок</label>
+   <button type="submit" class="primary">Назначить</button> <button type="button" id="saveTaskTemplate">Сохранить шаблон</button>
   </form>
  </details>
  <p id="chatTaskStatus" role="status" class="muted"></p>
+ <label class="reminder-switch"><input id="tasksToday" type="checkbox"> Сегодня и просрочено</label>
  <div id="chatTaskList"></div>
 </section>
 <div class="chat-layout"><aside class="chat-sidebar"><h3>Диалоги</h3><input id="chatSearch" type="search" placeholder="Поиск диалогов" aria-label="Поиск диалогов"><div id="chatPeerList" aria-label="Диалоги"></div><button id="newChatGroup" type="button" class="wide" hidden>Создать группу</button></aside><div class="chat-conversation"><select id="chatPeer" hidden aria-label="Диалог"></select><h3 id="chatPeerTitle">Выберите диалог</h3><button id="editChatGroup" type="button" hidden>Настроить группу</button>

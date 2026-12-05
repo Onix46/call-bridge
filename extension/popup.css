@@ -94,3 +94,16 @@ body.chat-window{width:auto;min-width:320px}
 .mini-window #callTaskForm .toolbar { display: flex; }
 
 #chatLauncher { flex-wrap: wrap; }
+
+.template-list { display: flex; flex-wrap: wrap; gap: 5px 8px; margin: 8px 0; }
+.template-list:empty { display: none; }
+.template-item { display: inline-flex; border: 1px solid #d5d4dd; border-radius: 8px; overflow: hidden; max-width: 100%; }
+.template-item button { border: 0; border-radius: 0; margin: 0; }
+.template-item button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-item button:last-child { flex: 0 0 auto; border-left: 1px solid #d5d4dd; }
+.task-label { display: inline-block; margin: 4px 6px 4px 0; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+.task-repeat { color: #492d88; background: #ede7ff; }
+.task-overdue { color: #842312; background: #fff0e6; }
+#tasksToday { appearance: auto; width: auto; height: auto; flex: 0 0 auto; }
+#tasksToday::after { content: none; }
+.mini-window #callOutcomeForm .toolbar { display: flex; flex-wrap: wrap; }

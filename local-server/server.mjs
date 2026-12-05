@@ -66,6 +66,25 @@ const liveCalls=callControl({
 const callExpiry=setInterval(()=>liveCalls.sweep(),1000);
 callExpiry.unref();
 
+function sendTask(task,recurringOccurrence=false){
+ for(const target of sockets.clients)if(target.workstation===task.from||target.workstation===task.to){
+  sendChat(target,{type:'chat-task',task,recurringOccurrence});
+ }
+}
+let advancingTasks=false;
+async function advanceTasks(){
+ if(advancingTasks||!licensing&&!development)return;
+ advancingTasks=true;
+ const history=chat;
+ try{
+  const generated=await history.advanceTasks(Date.now(),seat=>history===chat&&enabledSeat(seat));
+  if(history!==chat)return;
+  for(const task of generated)sendTask({...task,repeatActive:true},true);
+ }catch{}finally{advancingTasks=false;}
+}
+const taskClock=setInterval(advanceTasks,15000);
+taskClock.unref();
+
 function sendChat(client,payload){
  if(chatAuthorized(client))
   client.send(JSON.stringify(payload));
@@ -91,7 +110,7 @@ async function chatHistory(client){
  messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
  const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
  const visiblePeers=new Set(peers.map(peer=>peer.id));
- sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),notes:history.noteFor(client.workstation),cards:true});
+ sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),notes:history.noteFor(client.workstation),templates:history.templatesFor(client.workstation),cards:true});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
@@ -108,6 +127,24 @@ async function chatMessage(client,raw){
    return;
   }
   sendChat(client,{type:'call-command-queued',requestId});
+  return;
+ }
+ if(['chat-template-change','call-outcome-read','call-outcome-save','chat-task-stop-repeat'].includes(data.type)){
+  if(!requestId)return;
+  const allowed=()=>history===chat&&chatAuthorized(client);
+  try{
+   let result;
+   if(data.type==='chat-template-change')result={templates:await history.changeTemplate(data,client.workstation,allowed)};
+   if(data.type==='call-outcome-read')result={outcome:history.outcomeFor(client.workstation,data)};
+   if(data.type==='call-outcome-save')result={outcome:await history.saveOutcome(data,client.workstation,allowed)};
+   if(data.type==='chat-task-stop-repeat'){
+    const item=await history.stopRepeat(data.id,client.workstation,allowed);
+    if(allowed())for(const target of sockets.clients){
+     if(target.workstation===item.from||target.workstation===item.to)sendChat(target,{type:'chat-repeat-stopped',id:item.id});
+    }
+   }
+   if(allowed())sendChat(client,{type:'chat-workspace-result',requestId,...result});
+  }catch{reject('Не удалось выполнить действие. Проверьте подключение и сохранённые данные.');}
   return;
  }
  if(data.type==='chat-note-save'){
@@ -127,7 +164,8 @@ async function chatMessage(client,raw){
     await history.createTask(data,client.workstation,id=>authorized()&&enabledSeat(id)):
     await history.changeTask(data,client.workstation,authorized);
    if(!authorized())return;
-   for(const target of sockets.clients)if(target.workstation===task.from||target.workstation===task.to)sendChat(target,{type:'chat-task',task});
+   sendTask(task);
+   if(task.status==='done'&&task.seriesId)void advanceTasks();
    sendChat(client,{type:'chat-task-saved',requestId,id:task.id});
   }catch{reject('Не удалось сохранить поручение. Проверьте поля и текущий статус.');}
   return;

@@ -1,3 +1,4 @@
+import {cleanRepeat,recurringSlot,nextRecurring} from './task-repeat.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rename,writeFile,rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
@@ -60,6 +61,8 @@ export function localChatStore(path='chat-messages.json') {
  let groups=[];
  let tasks=[];
  let notes=[];
+ let series=[];
+ let tools=[];
  let groupRevision=0;
  let queue=Promise.resolve();
  let loading;
@@ -70,11 +73,12 @@ export function localChatStore(path='chat-messages.json') {
   const workspace=shared??(combined?direct:{messages:[],groups:[],tasks:[]});
   if(!Array.isArray(directList)||!Array.isArray(workspace?.messages)||!Array.isArray(workspace.groups)||(workspace.tasks!==undefined&&!Array.isArray(workspace.tasks)))throw Error('Invalid local chat data');
   if(workspace.notes!==undefined&&!Array.isArray(workspace.notes))throw Error('Invalid local notes');
+  for(const key of ['series','tools'])if(workspace[key]!==undefined&&!Array.isArray(workspace[key]))throw Error('Invalid local workspace');
   const valid=m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time);
   const next=directList.filter(m=>valid(m)&&!m.group).slice(-MAX_MESSAGES);
   const nextGroupMessages=workspace.messages.filter(m=>valid(m)&&m.group).slice(-MAX_MESSAGES);
   if(combined){
-   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[],notes:workspace.notes??[]});
+   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[],notes:workspace.notes??[],series:workspace.series??[],tools:workspace.tools??[]});
    await saveJson(path,next);
   }
   messages=next;
@@ -82,28 +86,64 @@ export function localChatStore(path='chat-messages.json') {
   groups=workspace.groups;
   tasks=workspace.tasks??[];
   notes=workspace.notes??[];
+  series=workspace.series??[];
+  tools=workspace.tools??[];
  })().catch(error=>{loading=undefined;throw error;});
  const update=change=>{
   const job=queue.then(async()=>{
    await load();
-   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,nextNotes=notes,result}=change();
+   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,nextNotes=notes,nextSeries=series,nextTools=tools,result}=change();
    if(next!==messages){
     await saveJson(path,next);
     messages=next;
    }
-   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks||nextNotes!==notes){
-    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks,notes:nextNotes});
+   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks||nextNotes!==notes||nextSeries!==series||nextTools!==tools){
+    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks,notes:nextNotes,series:nextSeries,tools:nextTools});
     groupMessages=nextGroupMessages;
     if(groups!==nextGroups)groupRevision++;
     groups=nextGroups;
     tasks=nextTasks;
     notes=nextNotes;
+    series=nextSeries;
+    tools=nextTools;
    }
    return result;
   });
   queue=job.catch(()=>{});
   return job;
  };
+ const privateTools=seat=>tools.find(entry=>entry.seat===seat)??{seat,templates:[],outcomes:[]};
+ function updateTools(seat,allowed,change){
+  return update(()=>{
+   if(!allowed())throw Error('Workspace unavailable');
+   const next=change(privateTools(seat));
+   return {nextTools:[...tools.filter(entry=>entry.seat!==seat),next],result:next};
+  });
+ }
+ function scheduleTasks(currentTasks,currentSeries,now,enabled){
+  let nextTasks=currentTasks,nextSeries=currentSeries;
+  const generated=[];
+  for(const item of currentSeries){
+   if(!enabled(item.from)||!enabled(item.to))continue;
+   const latest=nextTasks.find(task=>task.id===item.latest);
+   const next=nextRecurring(item,latest,now);
+   if(!next)continue;
+   if(nextTasks.length>=MAX_TASKS){
+    const archived=nextTasks.filter(task=>task.seriesId&&task.status==='done'&&task.id!==task.seriesId&&
+     !nextSeries.some(schedule=>schedule.latest===task.id)).sort((a,b)=>a.updatedAt-b.updatedAt)[0];
+    if(!archived)continue;
+    nextTasks=nextTasks.filter(task=>task!==archived);
+   }
+   const id=randomUUID();
+   const task={id,from:item.from,to:item.to,title:item.title,description:item.description,
+    due:next.due,dueAt:next.dueAt,remind:item.remind,seriesId:item.id,repeat:item.rule.interval,
+    status:'open',revision:1,createdAt:now,updatedAt:now};
+   nextTasks=[...nextTasks,task];
+   nextSeries=nextSeries.map(entry=>entry===item?{...item,index:next.index,latest:id}:entry);
+   generated.push(task);
+  }
+  return {nextTasks,nextSeries,result:generated};
+ }
  const lookup=id=>groups.find(group=>group.id===id);
  const member=(group,seat)=>group?.members.find(entry=>entry.seat===seat);
  const groupCanRead=(message,seat)=>{
@@ -135,7 +175,55 @@ export function localChatStore(path='chat-messages.json') {
   view,
   groupCanRead,
   groupRevision:()=>groupRevision,
-  tasksFor(seat){return tasks.filter(task=>task.from===seat||task.to===seat);},
+  tasksFor(seat){return tasks.filter(task=>task.from===seat||task.to===seat).map(task=>
+   task.seriesId?{...task,repeatActive:series.some(item=>item.id===task.seriesId)}:task);},
+  templatesFor(seat){return privateTools(seat).templates;},
+  async changeTemplate(data,seat,allowed){
+   const types=new Set(['task','outcome']);
+   const body=cleanChatText(data.text,data.kind==='task'?120:1200);
+   const description=data.description===''||data.description===undefined?'':cleanChatText(data.description,1200);
+   const delay=data.delay??null,clock=data.clock??'',remind=data.remind??false;
+   const interval=data.interval??'',to=data.to??'';
+   if(!data.remove&&(!types.has(data.kind)||!body||description===null||
+    (delay!==null&&(!Number.isInteger(delay)||delay<0||delay>365))||
+    (clock!==''&&(typeof clock!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)))||
+    (clock!==''&&delay===null)||typeof remind!=='boolean'||(remind&&!clock)||
+    !['','daily','weekly','monthly'].includes(interval)||(interval&&!clock)||typeof to!=='string'||to.length>100))throw Error('Invalid template');
+   const result=await updateTools(seat,allowed,entry=>{
+    if(data.remove)return {...entry,templates:entry.templates.filter(item=>item.id!==data.id)};
+    const properties={kind:data.kind,text:body,...(data.kind==='task'?{description,delay,clock,remind,interval,to}:{})};
+    if(entry.templates.some(({id,...item})=>JSON.stringify(item)===JSON.stringify(properties)))return entry;
+    if(entry.templates.filter(item=>item.kind===data.kind).length>=16)throw Error('Too many templates');
+    return {...entry,templates:[...entry.templates,{id:randomUUID(),...properties}]};
+   });
+   return result.templates;
+  },
+  outcomeFor(seat,{id,phone}){
+   const number=typeof phone==='string'?phone.replace(/\D/g,'').slice(0,24):'';
+   const outcomes=privateTools(seat).outcomes;
+   return {current:outcomes.find(item=>item.id===id)??null,
+    previous:number?outcomes.find(item=>item.id!==id&&item.number===number)??null:null};
+  },
+  async saveOutcome(data,seat,allowed){
+   const text=cleanChatText(data.text,1200);
+   if(!text||typeof data.id!=='string'||data.id.length>200||data.id.startsWith('test:')||!Number.isSafeInteger(data.revision))throw Error('Invalid outcome');
+   const number=typeof data.phone==='string'?data.phone.replace(/\D/g,'').slice(0,24):'';
+   await updateTools(seat,allowed,entry=>{
+    const previous=entry.outcomes.find(item=>item.id===data.id);
+    if((previous?.revision??0)!==data.revision)throw Error('Outcome changed');
+    const outcome={id:data.id,number,text,revision:data.revision+1,updatedAt:Date.now()};
+    return {...entry,outcomes:[outcome,...entry.outcomes.filter(item=>item.id!==data.id)].slice(0,150)};
+   });
+   return this.outcomeFor(seat,data);
+  },
+  advanceTasks(now,enabled){return update(()=>scheduleTasks(tasks,series,now,enabled));},
+  stopRepeat(id,actor,allowed){
+   return update(()=>{
+    const current=series.find(item=>item.id===id);
+    if(!allowed()||current?.from!==actor)throw Error('Series unavailable');
+    return {nextSeries:series.filter(item=>item!==current),result:current};
+   });
+  },
   noteFor(seat){return notes.find(note=>note.seat===seat)??{text:'',revision:0};},
   saveNote({text,revision},seat,allowed){
    if(typeof text!=='string'||text.length>4000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text)||!Number.isSafeInteger(revision)||revision<0)return Promise.reject(Error('Invalid note'));
@@ -147,9 +235,12 @@ export function localChatStore(path='chat-messages.json') {
     return {nextNotes:[...notes.filter(item=>item.seat!==seat),note],result:note};
    });
   },
-  createTask({to,title,description='',due='',dueAt=null,remind=false,submissionId},actor,allowed){
+  createTask({to,title,description='',due='',dueAt=null,remind=false,repeat,submissionId},actor,allowed){
    const name=cleanChatText(title,120);
    const details=description===''?'':cleanChatText(description,1200);
+   const rule=repeat===undefined?null:cleanRepeat(repeat);
+   if(repeat!==undefined&&!rule)return Promise.reject(Error('Invalid repeat'));
+   if(rule)({due,dueAt}=recurringSlot(rule,0));
    if(!name||details===null||!validDueDate(due)||typeof remind!=='boolean'||
       (dueAt!==null&&(!Number.isSafeInteger(dueAt)||dueAt<1||dueAt>253402300799999))||
       (remind&&dueAt===null)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
@@ -157,14 +248,15 @@ export function localChatStore(path='chat-messages.json') {
     if(!allowed(actor))throw Error('Invalid assignee');
     const duplicate=tasks.find(task=>task.id===submissionId);
     if(duplicate){
-     if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due||(duplicate.dueAt??null)!==dueAt||Boolean(duplicate.remind)!==remind)throw Error('Task ID already used');
-     return {result:duplicate};
+     if(JSON.stringify(duplicate.repeatRule??null)!==JSON.stringify(rule)||duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due||(duplicate.dueAt??null)!==dueAt||Boolean(duplicate.remind)!==remind)throw Error('Task ID already used');
+     return {result:rule?{...duplicate,repeatActive:series.some(item=>item.id===duplicate.seriesId)}:duplicate};
     }
     if(!allowed(to))throw Error('Invalid assignee');
-    if(tasks.length>=MAX_TASKS)throw Error('Task storage full');
+    if(tasks.length>=MAX_TASKS||rule&&series.length>=100)throw Error('Task storage full');
     const time=Date.now();
-    const task={id:submissionId,from:actor,to,title:name,description:details,due,...(dueAt===null?{}:{dueAt,remind}),status:'open',revision:1,createdAt:time,updatedAt:time};
-    return {nextTasks:[...tasks,task],result:task};
+    const task={id:submissionId,from:actor,to,title:name,description:details,due,...(dueAt===null?{}:{dueAt,remind}),...(rule?{seriesId:submissionId,repeat:rule.interval,repeatRule:rule}:{}),status:'open',revision:1,createdAt:time,updatedAt:time};
+    const nextSeries=rule?[...series,{id:task.id,from:actor,to,title:name,description:details,remind,rule,index:0,latest:task.id}]:series;
+    return {nextTasks:[...tasks,task],nextSeries,result:rule?{...task,repeatActive:true}:task};
    });
   },
   changeTask({id,status,revision},actor,allowed){
@@ -172,11 +264,12 @@ export function localChatStore(path='chat-messages.json') {
    return update(()=>{
     const task=tasks.find(item=>item.id===id);
     if(!allowed()||task?.to!==actor)throw Error('Task cannot be updated');
-    if(task.status===status&&task.revision===revision+1)return {result:task};
+    const visible=entry=>entry.seriesId?{...entry,repeatActive:series.some(item=>item.id===entry.seriesId)}:entry;
+    if(task.status===status&&task.revision===revision+1)return {result:visible(task)};
     if(task.revision!==revision)throw Error('Task has changed');
-    if(task.status===status)return {result:task};
+    if(task.status===status)return {result:visible(task)};
     const updated={...task,status,revision:task.revision+1,updatedAt:Date.now()};
-    return {nextTasks:tasks.map(item=>item===task?updated:item),result:updated};
+    return {nextTasks:tasks.map(item=>item===task?updated:item),result:visible(updated)};
    });
   },
   groupsFor(seat,workstations){

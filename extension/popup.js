@@ -233,7 +233,104 @@ function bitrixCardLink(call, fields){
  return link;
 }
 
+const repeatNames={daily:'Каждый день',weekly:'Каждую неделю',monthly:'Каждый месяц'};
+const taskFields={
+ call:{title:'callTaskTitle',details:'callTaskDetails',due:'callTaskDue',remind:'callTaskRemind',repeat:'callTaskRepeat',to:'callTaskAssignee'},
+ chat:{title:'taskTitle',details:'taskDescription',due:'taskDue',remind:'taskRemind',repeat:'taskRepeat',to:'taskAssignee'}
+};
+async function workspaceRequest(type,fields){
+ const result=await chrome.runtime.sendMessage({type,...fields});
+ if(!result?.ok)throw Error(result?.error||'Связь со шлюзом потеряна.');
+ return result;
+}
+function taskTiming(fields){
+ const due=el(fields.due).value,remind=el(fields.remind).checked,interval=el(fields.repeat).value;
+ const dueAt=due?new Date(due).getTime():null;
+ if((remind||interval)&&(!dueAt||dueAt<=Date.now()))throw Error('Выберите будущую дату и время первого срока.');
+ return {due:due.slice(0,10),dueAt,remind,...(interval?{repeat:{interval,start:due,zone:Intl.DateTimeFormat().resolvedOptions().timeZone}}:{})};
+}
+function dateInput(date){
+ return [date.getFullYear(),date.getMonth()+1,date.getDate()].map((value,index)=>String(value).padStart(index?2:4,'0')).join('-');
+}
+function templateFromTask(fields){
+ const due=el(fields.due).value;
+ const date=due.slice(0,10);
+ const days=date?Math.round((Date.parse(date)-Date.parse(dateInput(new Date())))/86400000):null;
+ if(days!==null&&(days<0||days>365))throw Error('Срок шаблона должен быть в пределах 365 дней.');
+ const title=el(fields.title).value.trim(),details=el(fields.details).value.trim();
+ return {
+  kind:'task',
+  text:fields===taskFields.call&&title===callForm.dataset.suggested?'Перезвонить клиенту':title,
+  description:fields===taskFields.call&&details===callForm.dataset.phoneLine?'':details,
+  delay:days,clock:due.slice(11,16),remind:Boolean(due)&&el(fields.remind).checked,
+  interval:due?el(fields.repeat).value:'',to:el(fields.to).value
+ };
+}
+function useTaskTemplate(template,fields){
+ el(fields.title).value=template.text;
+ const phone=fields===taskFields.call?callForm.dataset.phoneLine:'';
+ el(fields.details).value=[template.description,phone].filter(Boolean).join('\n').slice(0,1200);
+ const start=new Date();
+ if(template.delay!==null)start.setDate(start.getDate()+template.delay);
+ let due=template.clock?dateInput(start)+'T'+template.clock:'';
+ if(due&&template.delay===0&&new Date(due).getTime()<=Date.now()){
+  start.setDate(start.getDate()+1);
+  due=dateInput(start)+'T'+template.clock;
+ }
+ el(fields.due).value=due;
+ el(fields.repeat).value=template.interval??'';
+ const assignee=el(fields.to);
+ if(template.to&&[...assignee.options].some(option=>option.value===template.to))assignee.value=template.to;
+ el(fields.remind).checked=template.remind;
+ el(fields.due).required=template.remind||Boolean(el(fields.repeat).value);
+ el(fields.title).focus();
+}
+function renderTemplates(id,templates,kind,apply,status){
+ const list=el(id);
+ list.replaceChildren(...(templates??[]).filter(item=>item.kind===kind).map(item=>{
+  const label=item.text.length>44?item.text.slice(0,41)+'…':item.text;
+  const row=node('span',undefined,'template-item');
+  const use=node('button',label);
+  use.type='button';
+  use.title=item.text;
+  use.onclick=()=>apply(item);
+  const remove=node('button','×');
+  remove.type='button';
+  remove.setAttribute('aria-label','Удалить шаблон '+label);
+  remove.onclick=async()=>{
+   if(!window.confirm('Удалить шаблон «'+label+'»?'))return;
+   try{await workspaceRequest('chat-template-change',{id:item.id,remove:true});}
+   catch(error){status(error.message);}
+  };
+  row.append(use,remove);
+  return row;
+ }));
+}
+function taskStatus(text){el('chatTaskStatus').textContent=text;}
+function outcomeStatus(text){el('callOutcomeStatus').textContent=text;}
+for(const [id,fields,status] of [
+ ['saveTaskTemplate',taskFields.chat,taskStatus],['saveCallTaskTemplate',taskFields.call,text=>callStatus(text)]
+]){
+ el(id).onclick=async()=>{
+  try{
+   const draft=templateFromTask(fields);
+   if(!draft.text)throw Error('Введите название шаблона.');
+   await workspaceRequest('chat-template-change',draft);
+   status('Шаблон сохранён.');
+  }catch(error){status(error.message);}
+ };
+}
+for(const fields of Object.values(taskFields)){
+ const required=()=>{el(fields.due).required=el(fields.remind).checked||Boolean(el(fields.repeat).value);};
+ el(fields.remind).onchange=required;
+ el(fields.repeat).onchange=required;
+}
+
 const callForm=el('callTaskForm');
+const outcomeForm=el('callOutcomeForm');
+const outcomeText=el('callOutcomeText');
+let outcomeDraft;
+let outcomeRequest=0;
 let callTaskAttempt;
 let callTaskScope;
 let callRenderRevision=0;
@@ -246,6 +343,7 @@ function callStatus(text){
 async function openCallTask(call,card){
  const {chatSelf,chatPeers=[],chatScope,chatTasks}=await chrome.storage.session.get(['chatSelf','chatPeers','chatScope','chatTasks']);
  if(!chatSelf||!chatScope||!Array.isArray(chatTasks)||!card.isConnected)return;
+ if(!callForm.hidden&&callForm.dataset.call===call.id){el('callTaskTitle').focus();return;}
  if(!callForm.hidden&&callForm.dataset.call!==call.id&&!window.confirm('Заменить текущее поручение новым?'))return;
  callForm.reset();
  el('callTaskDue').required=false;
@@ -259,23 +357,23 @@ async function openCallTask(call,card){
   return option;
  }));
  const label=String(call.name||call.phone||'клиенту');
- el('callTaskTitle').value=('Перезвонить: '+label).slice(0,120);
- el('callTaskDetails').value=call.phone&&call.phone!==label?'Телефон: '+call.phone:'';
+ callForm.dataset.suggested=('Перезвонить: '+label).slice(0,120);
+ callForm.dataset.phoneLine=call.phone?'Телефон: '+call.phone:'';
+ el('callTaskTitle').value=callForm.dataset.suggested;
+ el('callTaskDetails').value=call.phone!==label?callForm.dataset.phoneLine:'';
  card.after(callForm);
  callForm.hidden=false;
  el('callTaskTitle').focus();
 }
 
 el('cancelCallTask').onclick=()=>{callForm.hidden=true;callTaskAttempt=null;};
-el('callTaskRemind').onchange=()=>{el('callTaskDue').required=el('callTaskRemind').checked;};
 callForm.onsubmit=async event=>{
  event.preventDefault();
  const button=callForm.querySelector('button[type=submit]');
  if(button.disabled)return;
- const due=el('callTaskDue').value,remind=el('callTaskRemind').checked;
- const dueAt=due?new Date(due).getTime():null;
- if(remind&&(!dueAt||dueAt<=Date.now())){callStatus('Для напоминания выберите дату и время в будущем.');return;}
- const payload={type:'chat-task-create',to:el('callTaskAssignee').value,title:el('callTaskTitle').value.trim(),description:el('callTaskDetails').value.trim(),due:due.slice(0,10),dueAt,remind};
+ let timing;
+ try{timing=taskTiming(taskFields.call);}catch(error){callStatus(error.message);return;}
+ const payload={type:'chat-task-create',to:el('callTaskAssignee').value,title:el('callTaskTitle').value.trim(),description:el('callTaskDetails').value.trim(),...timing};
  const key=JSON.stringify(payload);
  if(callTaskAttempt?.key!==key)callTaskAttempt={key,id:crypto.randomUUID()};
  const attempt=callTaskAttempt;
@@ -290,6 +388,65 @@ callForm.onsubmit=async event=>{
  }catch(error){if(callTaskAttempt===attempt)callStatus(error.message);}
  finally{button.disabled=false;}
 };
+
+async function openOutcome(call,card,scope){
+ if(outcomeDraft?.id===call.id&&!outcomeForm.hidden){outcomeText.focus();return;}
+ if(!outcomeForm.hidden&&outcomeDraft&&outcomeText.value!==outcomeDraft.saved&&!window.confirm('Заменить несохранённый итог?'))return;
+ const request=++outcomeRequest;
+ const fields={id:call.id,phone:call.phone};
+ const result=await workspaceRequest('call-outcome-read',fields);
+ const currentScope=(await chrome.storage.session.get('chatScope')).chatScope;
+ if(request!==outcomeRequest||scope!==currentScope||!card.isConnected)return;
+ const {current,previous}=result.outcome;
+ outcomeDraft={...fields,scope,revision:current?.revision??0,saved:current?.text??''};
+ outcomeText.value=outcomeDraft.saved;
+ const prior=el('previousCallOutcome');
+ prior.hidden=!previous;
+ prior.textContent=previous?'Прошлый итог · '+new Date(previous.updatedAt).toLocaleDateString('ru-RU')+' · '+previous.text:'';
+ outcomeStatus('');
+ outcomeForm.dataset.call=call.id;
+ card.after(outcomeForm);
+ outcomeForm.hidden=false;
+ outcomeText.focus();
+}
+el('closeCallOutcome').onclick=()=>{
+ if(outcomeDraft&&outcomeText.value!==outcomeDraft.saved&&!window.confirm('Закрыть итог без сохранения?'))return;
+ outcomeRequest++;
+ outcomeForm.hidden=true;
+ outcomeDraft=null;
+};
+outcomeForm.onsubmit=async event=>{
+ event.preventDefault();
+ const draft=outcomeDraft;
+ const button=outcomeForm.querySelector('button[type=submit]');
+ if(!draft||button.disabled)return;
+ button.disabled=true;
+ try{
+  const {outcome}=await workspaceRequest('call-outcome-save',{id:draft.id,phone:draft.phone,text:outcomeText.value,revision:draft.revision});
+  if(outcomeDraft!==draft)return;
+  outcomeDraft={...draft,revision:outcome.current.revision,saved:outcome.current.text};
+  outcomeText.value=outcomeDraft.saved;
+  outcomeStatus('Итог сохранён.');
+ }catch(error){if(outcomeDraft===draft)outcomeStatus(error.message);}
+ finally{button.disabled=false;}
+};
+el('saveOutcomeTemplate').onclick=async()=>{
+ try{
+  const text=outcomeText.value.trim();
+  if(!text)throw Error('Введите текст шаблона.');
+  await workspaceRequest('chat-template-change',{kind:'outcome',text});
+  outcomeStatus('Шаблон сохранён.');
+ }catch(error){outcomeStatus(error.message);}
+};
+function insertOutcomeTemplate(item){
+ const start=outcomeText.selectionStart,end=outcomeText.selectionEnd;
+ const separator=start&&outcomeText.value[start-1]!=='\n'?'\n':'';
+ const suffix=end<outcomeText.value.length&&outcomeText.value[end]!=='\n'?'\n':'';
+ const insert=separator+item.text+suffix;
+ if(outcomeText.value.length-end+start+insert.length>1200){outcomeStatus('Итог может содержать до 1200 символов.');return;}
+ outcomeText.setRangeText(insert,start,end,'end');
+ outcomeText.focus();
+}
 
 function callControls(call,state){
  const row=node('div',undefined,'call-control');
@@ -314,14 +471,23 @@ function callControls(call,state){
 
 async function render(){
  const revision=++callRenderRevision;
- const [{calls=[],chatCards,chatPeers=[],chatTasks,chatScope,callStates=[]},{callDisplay}]=await Promise.all([
-  chrome.storage.session.get(['calls','chatCards','chatPeers','chatTasks','chatScope','callStates']),chrome.storage.local.get('callDisplay')
+ const [{calls=[],chatCards,chatPeers=[],chatTasks,chatScope,chatTemplates,callStates=[]},{callDisplay}]=await Promise.all([
+  chrome.storage.session.get(['calls','chatCards','chatPeers','chatTasks','chatScope','chatTemplates','callStates']),chrome.storage.local.get('callDisplay')
  ]);
  if(revision!==callRenderRevision)return;
  if(!callForm.hidden&&callTaskScope!==chatScope){callForm.hidden=true;callForm.reset();callTaskAttempt=null;}
- const formFocused=callForm.contains(document.activeElement)?document.activeElement:null;
+ if(outcomeDraft&&outcomeDraft.scope!==chatScope){
+  outcomeForm.hidden=true;
+  outcomeText.value='';
+  outcomeDraft=null;
+  outcomeRequest++;
+ }
+ const formFocused=[callForm,outcomeForm].some(form=>form.contains(document.activeElement))?document.activeElement:null;
  const container=el('calls'),states=new Map(callStates.map(state=>[state.id,state]));
- if(container.contains(callForm))container.after(callForm);
+ for(const form of [callForm,outcomeForm])if(container.contains(form))container.after(form);
+ el('saveCallTaskTemplate').hidden=!Array.isArray(chatTemplates);
+ renderTemplates('callTaskTemplates',chatTemplates,'task',item=>useTaskTemplate(item,taskFields.call),callStatus);
+ renderTemplates('callOutcomeTemplates',chatTemplates,'outcome',insertOutcomeTemplate,outcomeStatus);
  el('empty').hidden=calls.length>0;
  const visibleCalls=windowMode==='mini'?calls.slice(0,1):calls;
  el('calls').replaceChildren(...visibleCalls.map(call=>{
@@ -356,14 +522,21 @@ async function render(){
    task.onclick=()=>openCallTask(call,card).catch(()=>callStatus('Не удалось открыть поручение.'));
    actions.append(task);
   }
+  if(Array.isArray(chatTemplates)&&!call.id.startsWith('test:')){
+   const outcome=node('button','Итог разговора');
+   outcome.type='button';
+   outcome.onclick=()=>openOutcome(call,card,chatScope).catch(error=>callStatus(error.message));
+   actions.append(outcome);
+  }
   if(actions.childElementCount)card.append(actions);
   return card;
  }));
- if(!callForm.hidden){
-  const anchor=[...container.children].find(card=>card.dataset.call===callForm.dataset.call);
-  if(anchor)anchor.after(callForm);
-  if(formFocused)formFocused.focus({preventScroll:true});
+ for(const form of [callForm,outcomeForm]){
+  if(form.hidden)continue;
+  const anchor=[...container.children].find(card=>card.tagName==='ARTICLE'&&card.dataset.call===form.dataset.call);
+  if(anchor)anchor.after(form);
  }
+ if(formFocused?.isConnected)formFocused.focus({preventScroll:true});
 }
 
 let fileBusy=false,pendingUpload=null;
@@ -443,7 +616,7 @@ let requestedGroup;
 let pendingTask=null;
 let taskScope;
 const taskStatusNames=new Map([['open','Назначено'],['doing','В работе'],['done','Выполнено']]);
-function showTasks(tasks,self,peers,scope,ready){
+function showTasks(tasks,self,peers,scope,ready,templates){
  const toggle=el('toggleTasks'),panel=el('chatTaskPanel');
  const available=Array.isArray(tasks);
  const submit=el('chatTaskForm').querySelector('[type=submit]');
@@ -454,6 +627,8 @@ function showTasks(tasks,self,peers,scope,ready){
   panel.hidden=true;
   toggle.setAttribute('aria-expanded','false');
   el('chatTaskForm').reset();
+  el('taskDue').required=false;
+  el('tasksToday').checked=false;
   el('taskComposer').open=false;
   pendingTask=null;
   statusMessage.textContent='';
@@ -473,13 +648,35 @@ function showTasks(tasks,self,peers,scope,ready){
  const assignee=el('taskAssignee'),previous=assignee.value;
  const placeholder=node('option','Выберите исполнителя');placeholder.value='';
  assignee.replaceChildren(placeholder,...colleagues.map(peer=>{const option=node('option',peer.name);option.value=peer.id;return option;}));
- if(colleagues.some(peer=>peer.id===previous))assignee.value=previous;
+ assignee.value=colleagues.some(peer=>peer.id===previous)?previous:self;
  el('taskComposer').hidden=!colleagues.length;
- const results=[...tasks].sort((a,b)=>Number(a.status==='done')-Number(b.status==='done')||b.updatedAt-a.updatedAt);
+ el('saveTaskTemplate').hidden=!Array.isArray(templates);
+ renderTemplates('taskTemplates',templates,'task',item=>useTaskTemplate(item,taskFields.chat),taskStatus);
+ const currentDate=dateInput(new Date());
+ const showToday=el('tasksToday').checked;
+ const results=tasks.filter(task=>!showToday||task.to===self&&task.status!=='done'&&task.due&&task.due<=currentDate)
+  .sort((a,b)=>Number(a.status==='done')-Number(b.status==='done')||(a.due||'9999').localeCompare(b.due||'9999')||b.updatedAt-a.updatedAt);
+ const latest=new Map();
+ for(const task of tasks)if(task.seriesId&&(latest.get(task.seriesId)?.dueAt??-1)<task.dueAt)latest.set(task.seriesId,task);
  const list=el('chatTaskList');
  list.replaceChildren(...results.map(task=>{
   const item=node('article',undefined,'chat-task');
   item.append(node('strong',task.title));
+  if(task.repeat)item.append(node('span',task.repeatActive===false?'Повтор остановлен':repeatNames[task.repeat]??'Повторяется','task-label task-repeat'));
+  if(task.status!=='done'&&(task.dueAt?task.dueAt<Date.now():task.due&&task.due<currentDate)){
+   item.append(node('span','Просрочено','task-label task-overdue'));
+  }
+  if(task.repeatActive&&task.from===self&&latest.get(task.seriesId)===task){
+   const stop=node('button','Остановить повтор');
+   stop.type='button';
+   stop.onclick=async()=>{
+    if(!window.confirm('Остановить будущие повторы? Созданные поручения останутся в списке.'))return;
+    stop.disabled=true;
+    try{await workspaceRequest('chat-task-stop-repeat',{id:task.seriesId});taskStatus('Повтор остановлен.');}
+    catch(error){stop.disabled=false;taskStatus(error.message);}
+   };
+   item.append(stop);
+  }
   const received=task.to===self;
   const counterpart=colleagues.find(peer=>peer.id===(received?task.from:task.to))?.name||'Рабочее место отключено';
   if(task.from!==task.to)item.append(node('small',(received?'Назначил ':'Исполнитель ')+counterpart));
@@ -510,7 +707,7 @@ function showTasks(tasks,self,peers,scope,ready){
   }
   return item;
  }));
- if(!results.length)list.append(node('p','Поручений пока нет.','muted'));
+ if(!results.length)list.append(node('p',showToday?'На сегодня и просроченных поручений нет.':'Поручений пока нет.','muted'));
 }
 el('toggleTasks').onclick=()=>{
  const panel=el('chatTaskPanel');
@@ -518,11 +715,14 @@ el('toggleTasks').onclick=()=>{
  el('toggleTasks').setAttribute('aria-expanded',String(!panel.hidden));
  renderChat().catch(()=>{});
 };
+el('tasksToday').onchange=()=>renderChat().catch(()=>{});
 el('chatTaskForm').onsubmit=async event=>{
  event.preventDefault();
- const form=el('chatTaskForm'),button=form.querySelector('button');
+ const form=el('chatTaskForm'),button=form.querySelector('button[type=submit]');
  if(button.disabled)return;
- const payload={to:el('taskAssignee').value,title:el('taskTitle').value.trim(),description:el('taskDescription').value.trim(),due:el('taskDue').value};
+ let timing;
+ try{timing=taskTiming(taskFields.chat);}catch(error){taskStatus(error.message);return;}
+ const payload={to:el('taskAssignee').value,title:el('taskTitle').value.trim(),description:el('taskDescription').value.trim(),...timing};
  if(!payload.to||!payload.title)return;
  const key=JSON.stringify(payload);
  if(pendingTask?.key!==key)pendingTask={key,id:crypto.randomUUID()};
@@ -535,6 +735,7 @@ el('chatTaskForm').onsubmit=async event=>{
   if(!result?.ok)throw Error(result?.error||'Не удалось назначить поручение');
   pendingTask=null;
   form.reset();
+  el('taskDue').required=false;
   el('taskComposer').open=false;
   el('chatTaskStatus').textContent='Поручение назначено.';
  }catch(error){if(pendingTask===attempt)el('chatTaskStatus').textContent=error.message;}
@@ -688,17 +889,17 @@ for(const [id,panel] of [['openTasksWindow','tasks'],['openNotesWindow','notes']
 }
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,chatNote,chatPanelRequest,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','chatNote','chatPanelRequest','connected']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,chatNote,chatTemplates,chatPanelRequest,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','chatNote','chatTemplates','chatPanelRequest','connected']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
  el('openTasksWindow').hidden=!Array.isArray(chatTasks);
  el('openNotesWindow').hidden=!chatNote;
  if(!chatWindow)return;
  showNote(chatNote,chatScope);
- showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
+ showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision),chatTemplates);
  if(chatPanelRequest&&lastPanelRequest!==chatPanelRequest.id&&chatRevision){
   lastPanelRequest=chatPanelRequest.id;
   openChatPanel(chatPanelRequest.panel);
-  if(chatPanelRequest.panel==='tasks')showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
+  if(chatPanelRequest.panel==='tasks')showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision),chatTemplates);
  }
  const unreadCounts=new Map();
  for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
@@ -836,8 +1037,8 @@ chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&dialog&&changes.chatReceipts){
   for(const receipt of changes.chatReceipts.newValue??[])dialog.receipts.set(receipt.id,receipt);
  }
- if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision||changes.chatTasks||changes.chatNote||changes.chatPanelRequest))renderChat().catch(()=>{});
- if(area==='session'&&(changes.chatPeers||changes.chatCards||changes.chatTasks||changes.callStates)&&!chatWindow)render().catch(()=>{});
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision||changes.chatTasks||changes.chatNote||changes.chatTemplates||changes.chatPanelRequest))renderChat().catch(()=>{});
+ if(area==='session'&&(changes.chatPeers||changes.chatCards||changes.chatTasks||changes.chatTemplates||changes.callStates)&&!chatWindow)render().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }
