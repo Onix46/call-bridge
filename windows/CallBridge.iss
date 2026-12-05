@@ -1,7 +1,10 @@
-﻿[Setup]
+﻿#ifndef StageDirectory
+  #define StageDirectory "stage"
+#endif
+[Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Server
-AppVersion=0.56.4
+AppVersion=0.57.0
 AppMutex=Local\CallBridge.Tray.v1
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
@@ -9,14 +12,14 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.56.4-x64
+OutputBaseFilename=CallBridge-Setup-0.57.0-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Server
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
-Source: "stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\Call Bridge"; Filename: "{app}\CallBridgeTray.exe"; WorkingDir: "{app}"
 Name: "{group}\Папка данных"; Filename: "{app}\Open-Data.cmd"
@@ -30,3 +33,4 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 
 [Run]
 Filename: "{app}\CallBridgeTray.exe"; Description: "Открыть Call Bridge"; WorkingDir: "{app}"; Flags: shellexec nowait postinstall skipifsilent
+

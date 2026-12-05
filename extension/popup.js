@@ -2,6 +2,8 @@ import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
 let windowMode=location.hash==='#call-window-mini'?'mini':'full';
+const chatWindow=location.hash==='#chat-window';
+if(chatWindow){document.body.classList.add('chat-window');document.title='Call Bridge · Сообщения';}
 const callWindow=location.hash==='#call-window'||location.hash==='#call-window-mini';
 function updateWindowMode(){
  document.body.classList.toggle('mini-window',windowMode==='mini');
@@ -42,6 +44,10 @@ el('openCallWindow').onclick=async()=>{
   const result=await chrome.runtime.sendMessage({type:'open-call-window'});
   if(!result?.ok)throw Error();
  }catch{msg('Не удалось открыть окно звонков.');}
+};
+el('openChatWindow').onclick=async()=>{
+ try{const result=await chrome.runtime.sendMessage({type:'open-chat-window'});if(!result?.ok)throw Error();}
+ catch{msg('Не удалось открыть переписку.');}
 };
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 async function screen(){
@@ -86,7 +92,7 @@ el('useInvite').onclick=()=>pair(true);
 el('save').onclick=()=>pair(false);
 el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
 el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token','callDisplay']);await chrome.storage.session.remove(['connected','connectionProblem','calls','clientFields']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
-el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
+el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).filter(id=>!id.startsWith('chat:')).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
 function callField({id,label,value}){
  const isNumber=id==='phone';
  const row=node('div',undefined,'call-field');
@@ -114,6 +120,56 @@ function callField({id,label,value}){
  };
  row.append(text,button);
  return row;
+}
+function retryableChatSender(){
+ let pending,sending=false;
+ return async payload=>{
+  if(sending)throw Error('Дождитесь подтверждения отправки');
+  const key=JSON.stringify(payload);
+  if(pending?.key!==key)pending={key,id:crypto.randomUUID()};
+  sending=true;
+  try{
+   const result=await chrome.runtime.sendMessage({type:'chat-send',...payload,submissionId:pending.id});
+   if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
+   pending=null;
+   return result;
+  }finally{sending=false;}
+ };
+}
+const sendCardMessage=retryableChatSender();
+function shareClientCard(fields,peers){
+ const options=fields.map(({label,value})=>({label,value:String(value)})).filter(field=>field.label.length<=80&&field.value.length<=500).slice(0,16);
+ if(!options.length||!peers.length)return null;
+ const editor=node('details',undefined,'client-share');
+ editor.append(node('summary','Передать карточку коллеге'));
+ const form=node('form');
+ const recipient=node('select');
+ recipient.required=true;
+ recipient.setAttribute('aria-label','Получатель карточки');
+ const placeholder=node('option','Выберите коллегу');placeholder.value='';
+ recipient.append(placeholder,...peers.map(peer=>{const option=node('option',peer.name);option.value=peer.id;return option;}));
+ const fieldsList=node('fieldset');
+ fieldsList.append(node('legend','Поля карточки'));
+ options.forEach((field,index)=>{
+  const choice=node('input');choice.type='checkbox';choice.value=String(index);choice.checked=true;
+  const label=node('label');label.append(choice,node('span',field.label+' · '+field.value));fieldsList.append(label);
+ });
+ const send=node('button','Отправить карточку');send.type='submit';
+ const status=node('p',undefined,'muted');status.setAttribute('role','status');
+ form.append(recipient,fieldsList,send,status);
+ editor.append(form);
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const card=[...fieldsList.querySelectorAll('input:checked')].map(choice=>options[Number(choice.value)]);
+  if(!card.length||card.reduce((length,field)=>length+field.label.length+field.value.length,0)>2000){status.textContent='Выберите поля карточки общим объёмом до 2000 символов.';return;}
+  send.disabled=true;
+  try{
+   await sendCardMessage({to:recipient.value,text:'Карточка клиента',card});
+   status.textContent='Карточка отправлена в личный диалог.';
+  }catch(error){status.textContent=error.message;}
+  finally{send.disabled=false;}
+ };
+ return editor;
 }
 
 let savingDisplay=Promise.resolve();
@@ -159,8 +215,8 @@ async function renderDisplaySettings(){
 }
 
 async function render(){
- const [{calls=[]},{callDisplay}]=await Promise.all([
-  chrome.storage.session.get('calls'),chrome.storage.local.get('callDisplay')
+ const [{calls=[],chatCards,chatPeers=[]},{callDisplay}]=await Promise.all([
+  chrome.storage.session.get(['calls','chatCards','chatPeers']),chrome.storage.local.get('callDisplay')
  ]);
  el('empty').hidden=calls.length>0;
  const visibleCalls=windowMode==='mini'?calls.slice(0,1):calls;
@@ -177,6 +233,11 @@ async function render(){
   for(const client of fields.clients){
    const details=node('div',undefined,'client');
    details.append(...client.map(callField));
+   if(chatCards&&windowMode==='full'){
+    const phone=fields.basic.find(field=>field.id==='phone');
+    const share=shareClientCard(phone?[phone,...client]:client,chatPeers.filter(peer=>!peer.group));
+    if(share)details.append(share);
+   }
    card.append(details);
   }
   if(!fields.basic.length&&!fields.clients.length&&(call.phone||!fieldVisible(callDisplay,windowMode,'phone')))card.append(node('div','Нет данных для выбранных полей','muted'));
@@ -185,40 +246,412 @@ async function render(){
  }));
 }
 
-async function renderChat(){
- if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatError}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatError']);
- const select=el('chatPeer'),previous=select.value;
- select.replaceChildren(...chatPeers.map(peer=>{
-  const option=node('option',peer.name);option.value=peer.id;return option;
- }));
- if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
- const peer=select.value;
- el('chatMessages').replaceChildren(...chatMessages.filter(m=>(m.from===chatSelf&&m.to===peer)||(m.from===peer&&m.to===chatSelf)).map(m=>{
-  const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
-  item.append(node('span',m.text),node('small',new Date(m.time).toLocaleString()));
+let fileBusy=false,pendingUpload=null;
+el('chatFile').addEventListener('change',()=>{pendingUpload=null;});
+const textDrafts=new Map();
+let composerPeer='',preferredPeer='',composerScope;
+function selectComposer(peer,scope){
+ const changedScope=scope!==composerScope;
+ if(!changedScope&&peer===composerPeer)return;
+ const input=el('chatText');
+ const previous=textDrafts.get(composerPeer);
+ if(changedScope){
+  textDrafts.clear();
+  preferredPeer='';
+ }else if(previous)previous.text=input.value;
+ composerScope=scope;
+ composerPeer=peer;
+ if(peer){
+  preferredPeer=peer;
+  if(!textDrafts.has(peer))textDrafts.set(peer,{text:'',status:'',send:retryableChatSender()});
+ }
+ input.value=textDrafts.get(peer)?.text??'';
+ el('chatFile').value='';
+ el('fileStatus').textContent='';
+ pendingUpload=null;
+}
+async function attachmentRequest(path,scope,options={}){
+ const {address,token}=await chrome.storage.local.get(['address','token']);
+ const {connected,chatScope}=await chrome.storage.session.get(['connected','chatScope']);
+ if(!connected||!token||!address)throw Error('Шлюз не подключён');
+ if(chatScope!==scope)throw Error('Установка шлюза изменилась');
+ const g=parseGateway(address);
+ if(!g.pair.startsWith('https:'))throw Error('Для файлов требуется HTTPS');
+ const result=await fetch(new URL(path,g.pair),{...options,headers:{...options.headers,Authorization:'Bearer '+token},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(120000)});
+ if(!result.ok)throw Error('Файл недоступен или превышен лимит хранения');
+ const current=await chrome.storage.local.get(['address','token']);
+ if(current.address!==address||current.token!==token)throw Error('Рабочее место изменилось');
+ if((await chrome.storage.session.get('chatScope')).chatScope!==scope)throw Error('Установка шлюза изменилась');
+ return result;
+}
+async function downloadAttachment(attachment){
+ const status=el('fileStatus');
+ const scope=composerScope;
+ try{
+  if(!/^[a-f0-9-]{36}$/.test(attachment.id))throw Error('Некорректное вложение');
+  status.textContent='Скачиваем…';
+  const response=await attachmentRequest('/chat-files/'+attachment.id,scope);
+  const blob=await response.blob();
+  if(composerScope!==scope)throw Error('Установка шлюза изменилась');
+  if(blob.size!==attachment.size||blob.size>20*1024*1024)throw Error('Размер файла не совпадает');
+  const url=URL.createObjectURL(blob);
+  const link=node('a');link.href=url;link.download=attachment.name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  status.textContent='Файл передан браузеру для сохранения';
+ }catch(error){status.textContent=error.message||'Ошибка скачивания';}
+}
+el('sendChatFile').onclick=async()=>{
+ if(fileBusy)return;
+ const file=el('chatFile').files[0],to=el('chatPeer').value,status=el('fileStatus');
+ if(to!==composerPeer)return;
+ if(!to||!file){status.textContent='Выберите коллегу и файл';return;}
+ if(!file.size||file.size>20*1024*1024){status.textContent='Размер файла должен быть от 1 байта до 20 МБ';return;}
+ if(!pendingUpload||pendingUpload.file!==file||pendingUpload.to!==to)pendingUpload={file,to,id:crypto.randomUUID()};
+ const attempt=pendingUpload;
+ fileBusy=true;el('sendChatFile').disabled=true;status.textContent='Передаём файл…';
+ try{
+  await attachmentRequest('/chat-files',composerScope,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Chat-To':encodeURIComponent(to),'X-Upload-Id':attempt.id},body:file});
+  if(pendingUpload===attempt){pendingUpload=null;el('chatFile').value='';status.textContent='Файл сохранён на локальном шлюзе';}
+ }catch(error){if(pendingUpload===attempt)status.textContent=error.message||'Ошибка передачи';}
+ finally{fileBusy=false;el('sendChatFile').disabled=!el('chatPeer').value;}
+};
+let dialog=null;
+let renderedDialog=null;
+let visibleChatIds=[];
+let groupEditor=null;
+let requestedGroup;
+let pendingTask=null;
+let taskScope;
+const taskStatusNames=new Map([['open','Назначено'],['doing','В работе'],['done','Выполнено']]);
+function showTasks(tasks,self,peers,scope,ready){
+ const toggle=el('toggleTasks'),panel=el('chatTaskPanel');
+ const available=Array.isArray(tasks);
+ const submit=el('chatTaskForm').querySelector('[type=submit]');
+ const statusMessage=el('chatTaskStatus');
+ const reconnect='Повторное подключение к шлюзу…';
+ if(taskScope!==scope||ready&&!available){
+  taskScope=scope;
+  panel.hidden=true;
+  toggle.setAttribute('aria-expanded','false');
+  el('chatTaskForm').reset();
+  el('taskComposer').open=false;
+  pendingTask=null;
+  statusMessage.textContent='';
+ }
+ toggle.hidden=!available&&panel.hidden;
+ submit.disabled=!available||Boolean(pendingTask?.saving);
+ if(!available){
+  el('chatTaskList').replaceChildren();
+  if(!panel.hidden&&!statusMessage.textContent)statusMessage.textContent=reconnect;
+  return;
+ }
+ if(statusMessage.textContent===reconnect)statusMessage.textContent='';
+ const assigned=tasks.filter(task=>task.to===self&&task.status!=='done').length;
+ toggle.textContent=assigned?'Поручения ('+assigned+')':'Поручения';
+ if(panel.hidden)return;
+ const colleagues=peers.filter(peer=>!peer.group);
+ const assignee=el('taskAssignee'),previous=assignee.value;
+ const placeholder=node('option','Выберите исполнителя');placeholder.value='';
+ assignee.replaceChildren(placeholder,...colleagues.map(peer=>{const option=node('option',peer.name);option.value=peer.id;return option;}));
+ if(colleagues.some(peer=>peer.id===previous))assignee.value=previous;
+ el('taskComposer').hidden=!colleagues.length;
+ const results=[...tasks].sort((a,b)=>Number(a.status==='done')-Number(b.status==='done')||b.updatedAt-a.updatedAt);
+ const list=el('chatTaskList');
+ list.replaceChildren(...results.map(task=>{
+  const item=node('article',undefined,'chat-task');
+  item.append(node('strong',task.title));
+  const received=task.to===self;
+  const counterpart=colleagues.find(peer=>peer.id===(received?task.from:task.to))?.name||'Рабочее место отключено';
+  item.append(node('small',(received?'Назначил ':'Исполнитель ')+counterpart));
+  if(task.description)item.append(node('p',task.description));
+  if(task.due){
+   const date=new Date(task.due+'T12:00:00');
+   item.append(node('small','Срок '+date.toLocaleDateString('ru-RU')));
+  }
+  if(!received)item.append(node('p',taskStatusNames.get(task.status)));
+  else {
+   const status=node('select');
+   status.setAttribute('aria-label','Статус поручения '+task.title);
+   status.append(...Array.from(taskStatusNames,([value,label])=>{const option=node('option',label);option.value=value;return option;}));
+   status.value=task.status;
+   status.onchange=async()=>{
+    status.disabled=true;
+    try{
+     const result=await chrome.runtime.sendMessage({type:'chat-task-update',id:task.id,status:status.value,revision:task.revision});
+     if(!result?.ok)throw Error(result?.error||'Не удалось обновить поручение');
+     if(taskScope===scope)el('chatTaskStatus').textContent='';
+    }catch(error){status.value=task.status;if(taskScope===scope)el('chatTaskStatus').textContent=error.message;}
+    finally{status.disabled=false;}
+   };
+   item.append(status);
+  }
   return item;
  }));
- el('chatText').disabled=!peer;
- el('chatForm').querySelector('button').disabled=!peer;
- el('chatStatus').textContent=chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
+ if(!results.length)list.append(node('p','Поручений пока нет.','muted'));
 }
+el('toggleTasks').onclick=()=>{
+ const panel=el('chatTaskPanel');
+ panel.hidden=!panel.hidden;
+ el('toggleTasks').setAttribute('aria-expanded',String(!panel.hidden));
+ renderChat().catch(()=>{});
+};
+el('chatTaskForm').onsubmit=async event=>{
+ event.preventDefault();
+ const form=el('chatTaskForm'),button=form.querySelector('button');
+ if(button.disabled)return;
+ const payload={to:el('taskAssignee').value,title:el('taskTitle').value.trim(),description:el('taskDescription').value.trim(),due:el('taskDue').value};
+ if(!payload.to||!payload.title)return;
+ const key=JSON.stringify(payload);
+ if(pendingTask?.key!==key)pendingTask={key,id:crypto.randomUUID()};
+ const attempt=pendingTask;
+ attempt.saving=true;
+ button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-task-create',...payload,submissionId:attempt.id});
+  if(pendingTask!==attempt)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось назначить поручение');
+  pendingTask=null;
+  form.reset();
+  el('taskComposer').open=false;
+  el('chatTaskStatus').textContent='Поручение назначено.';
+ }catch(error){if(pendingTask===attempt)el('chatTaskStatus').textContent=error.message;}
+ finally{
+  attempt.saving=false;
+  await renderChat().catch(()=>{});
+ }
+};
+function closeGroupEditor(){
+ groupEditor=null;
+ el('chatGroupForm').hidden=true;
+ el('chatGroupName').value='';
+ el('chatGroupMembers').replaceChildren(node('legend','Участники'));
+ el('chatGroupStatus').textContent='';
+}
+async function openGroupEditor(id){
+ const {chatPeers=[],chatGroups,chatScope,connected}=await chrome.storage.session.get(['chatPeers','chatGroups','chatScope','connected']);
+ if(!chatGroups||!connected)return;
+ const group=chatPeers.find(peer=>peer.id===id&&peer.editable);
+ if(id&&!group)return;
+ closeGroupEditor();
+ groupEditor={id,scope:chatScope};
+ el('chatGroupForm').querySelector('[type=submit]').disabled=false;
+ el('chatGroupName').value=group?.name??'';
+ const selected=new Set(group?.members??[]);
+ for(const peer of chatPeers.filter(peer=>!peer.group)){
+  const label=node('label');
+  const input=node('input');input.type='checkbox';input.value=peer.id;input.checked=selected.has(peer.id);
+  label.append(input,node('span',peer.name));
+  el('chatGroupMembers').append(label);
+ }
+ el('chatGroupForm').hidden=false;
+ el('chatGroupName').focus();
+}
+el('newChatGroup').onclick=()=>openGroupEditor().catch(()=>{});
+el('editChatGroup').onclick=()=>openGroupEditor(el('chatPeer').value).catch(()=>{});
+el('cancelChatGroup').onclick=closeGroupEditor;
+el('chatGroupForm').onsubmit=async event=>{
+ event.preventDefault();
+ const editor=groupEditor;
+ if(!editor||editor.saving)return;
+ const name=el('chatGroupName').value.trim();
+ const members=[...el('chatGroupMembers').querySelectorAll('input:checked')].map(input=>input.value);
+ const button=el('chatGroupForm').querySelector('[type=submit]');
+ if(!name||!members.length||members.length>24){el('chatGroupStatus').textContent='Укажите название и выберите от 1 до 24 коллег.';return;}
+ if(editor.id===undefined){
+  const key=JSON.stringify([name,members]);
+  if(editor.submission?.key!==key)editor.submission={key,id:crypto.randomUUID()};
+ }
+ editor.saving=true;
+ button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-group-save',id:editor.id,name,members,submissionId:editor.submission?.id});
+  if(editor!==groupEditor)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось сохранить группу');
+  requestedGroup=result.id;
+  closeGroupEditor();
+  await renderChat();
+ }catch(error){if(editor===groupEditor)el('chatGroupStatus').textContent=error.message;}
+ finally{
+  editor.saving=false;
+  if(editor===groupEditor)await renderChat().catch(()=>{});
+ }
+};
+function markVisibleChat(){
+ if(!dialog||dialog!==renderedDialog||!document.hasFocus()||document.visibilityState!=='visible')return;
+ const bounds=el('chatMessages').getBoundingClientRect();
+ const top=Math.max(0,bounds.top);
+ const bottom=Math.min(window.innerHeight,bounds.bottom);
+ if(top>=bottom)return;
+ const ids=visibleChatIds.filter(({item})=>{
+  const row=item.getBoundingClientRect();
+  return row.bottom>top&&row.top<bottom;
+ }).map(({id})=>id);
+ if(ids.length)chrome.runtime.sendMessage({type:'chat-read',peer:dialog.peer,revision:dialog.revision,ids:ids.slice(0,100)}).catch(()=>{});
+}
+async function loadDialog(target){
+ if(target.loading||target.loaded&&target.before===null)return;
+ target.loading=true;
+ target.error='';
+ el('olderMessages').disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-page',peer:target.peer,revision:target.revision,before:target.before??undefined});
+  if(dialog!==target)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось загрузить переписку');
+  target.prepended=target.loaded&&result.messages.length>0;
+  target.initialPage=!target.loaded;
+  target.loaded=true;
+  target.before=result.before;
+  target.messages=[...result.messages,...target.messages];
+ }catch(error){target.error=error.message||'Не удалось загрузить переписку';}
+ finally{
+  target.loading=false;
+  if(dialog===target)await renderChat();
+ }
+}
+async function renderChat(){
+ if(callWindow)return;
+ const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','connected']);
+ el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
+ if(!chatWindow)return;
+ showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
+ const unreadCounts=new Map();
+ for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
+ const select=el('chatPeer'),previous=chatScope===composerScope?(select.value||preferredPeer):'';
+ select.replaceChildren(...chatPeers.map(peer=>{
+  const count=unreadCounts.get(peer.id);
+  const option=node('option',peer.name+(count?' ('+count+')':''));option.value=peer.id;return option;
+ }));
+ if(chatPeers.some(peer=>peer.id===previous))select.value=previous;
+ if(requestedGroup&&chatPeers.some(peer=>peer.id===requestedGroup)){select.value=requestedGroup;requestedGroup=undefined;}
+ const peer=select.value;
+ if(chatRevision&&chatScope===composerScope){
+  const allowed=new Set(chatPeers.map(item=>item.id));
+  for(const id of textDrafts.keys())if(!allowed.has(id))textDrafts.delete(id);
+ }
+ if(chatRevision||chatScope!==composerScope)selectComposer(peer,chatScope);
+ const selectedPeer=chatPeers.find(item=>item.id===peer);
+ el('newChatGroup').hidden=!chatGroups||!chatPeers.some(item=>!item.group);
+ el('editChatGroup').hidden=!selectedPeer?.editable;
+ if(groupEditor&&(chatScope!==groupEditor.scope||chatRevision&&(!chatGroups||groupEditor.id&&!chatPeers.some(item=>item.id===groupEditor.id&&item.editable))))closeGroupEditor();
+ if(groupEditor)el('chatGroupForm').querySelector('[type=submit]').disabled=!connected||!chatGroups||groupEditor.saving;
+ if(!peer||!chatRevision)dialog=null;
+ else if(dialog?.peer!==peer||dialog.revision!==chatRevision){
+  dialog={peer,revision:chatRevision,messages:[],receipts:new Map(),before:null};
+  if(chatPaging)void loadDialog(dialog);
+ }
+ const search=el('chatSearch').value.trim().toLocaleLowerCase('ru');
+ const sorted=[...chatPeers].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+ el('chatPeerList').replaceChildren(...sorted.filter(p=>p.name.toLocaleLowerCase('ru').includes(search)).map(p=>{
+  const button=node('button',undefined,'chat-peer');button.type='button';
+  button.setAttribute('aria-pressed',String(p.id===peer));
+  button.append(node('span',p.group?p.name+' · группа':p.name));
+  const count=unreadCounts.get(p.id);
+  if(count)button.append(node('span',String(count),'chat-peer-count'));
+  button.onclick=()=>{select.value=p.id;renderChat().catch(()=>{});};
+  return button;
+ }));
+ el('chatPeerTitle').textContent=selectedPeer?.name||'Выберите диалог';
+ const messages=new Map();
+ const inDialog=message=>message.group?message.to===peer:(message.from===chatSelf&&message.to===peer)||(message.from===peer&&message.to===chatSelf);
+ const live=chatMessages.filter(inDialog);
+ if(dialog?.loaded){
+  const tail=dialog.messages.at(-1);
+  const index=live.findIndex(message=>message.id===tail?.id);
+  const newer=index>=0?live.slice(index+1):live.filter(message=>!tail||message.time>tail.time);
+  dialog.messages.push(...newer);
+ }
+ for(const message of dialog?.loaded?dialog.messages:live){
+   const prior=messages.get(message.id);
+   const receipt=dialog?.receipts.get(message.id);
+   messages.set(message.id,{...prior,...message,
+    deliveredAt:receipt?.deliveredAt??message.deliveredAt??prior?.deliveredAt,readAt:receipt?.readAt??message.readAt??prior?.readAt,
+    deliveredCount:Math.max(receipt?.deliveredCount??0,message.deliveredCount??0,prior?.deliveredCount??0),
+    readCount:Math.max(receipt?.readCount??0,message.readCount??0,prior?.readCount??0)});
+ }
+ const history=el('chatMessages');
+ const {scrollHeight,scrollTop,clientHeight}=history;
+ const atBottom=scrollHeight-scrollTop-clientHeight<24;
+ const openCards=new Set(renderedDialog===dialog?Array.from(history.querySelectorAll('details[open]'),card=>card.dataset.messageId):[]);
+ const unreadIds=new Set(chatUnread.map(m=>m.id));
+ visibleChatIds=[];
+ history.replaceChildren(...Array.from(messages.values(),m=>{
+  const item=node('div',undefined,m.from===chatSelf?'chat-item own':'chat-item');
+  if(m.group&&m.from!==chatSelf)item.append(node('strong',chatPeers.find(p=>p.id===m.from)?.name||'Коллега'));
+  if(m.attachment){
+   const button=node('button','Скачать '+m.attachment.name+' ('+Math.ceil(m.attachment.size/1024)+' КБ)');
+   button.type='button';button.onclick=()=>downloadAttachment(m.attachment);item.append(button);
+  }else if(Array.isArray(m.card)){
+   const card=node('details',undefined,'chat-client-card');card.append(node('summary','Карточка клиента'));
+   card.dataset.messageId=m.id;
+   card.open=openCards.has(m.id);
+   for(const field of m.card)card.append(callField(field));
+   item.append(card);
+  }else item.append(node('span',m.text));
+  let receipt='';
+  if(m.from===chatSelf)receipt=m.group&&m.recipientCount?
+   ' · Доставлено '+m.deliveredCount+'/'+m.recipientCount+' · Прочитано '+m.readCount+'/'+m.recipientCount:
+   ' · '+(m.readAt?'Прочитано':m.deliveredAt?'Доставлено':'Отправлено');
+  item.append(node('small',new Date(m.time).toLocaleString()+receipt));
+  if(m.from!==chatSelf&&unreadIds.has(m.id))visibleChatIds.push({id:m.id,item});
+  return item;
+ }));
+ if(renderedDialog!==dialog||dialog?.initialPage||(!dialog?.prepended&&atBottom))history.scrollTop=history.scrollHeight;
+ else if(dialog?.prepended)history.scrollTop=scrollTop+history.scrollHeight-scrollHeight;
+ else history.scrollTop=scrollTop;
+ if(dialog){dialog.prepended=false;dialog.initialPage=false;}
+ renderedDialog=dialog;
+ const older=el('olderMessages');
+ older.hidden=!chatPaging||!dialog||Boolean(dialog.loaded&&dialog.before===null);
+ older.disabled=Boolean(dialog?.loading);
+ older.textContent=dialog?.loading?'Загружаем…':dialog?.loaded?'Загрузить предыдущие':'Загрузить историю';
+ const historyStatus=el('chatHistoryStatus');
+ historyStatus.textContent=dialog?.error||(!messages.size&&dialog?.loaded?'В диалоге пока нет сообщений.':'');
+ historyStatus.hidden=!historyStatus.textContent;
+ markVisibleChat();
+ el('chatText').disabled=!peer;
+ el('chatFile').disabled=!peer;
+ el('sendChatFile').disabled=!peer||fileBusy;
+ const draft=textDrafts.get(peer);
+ el('chatForm').querySelector('button').disabled=!peer||Boolean(draft?.sending);
+ el('chatStatus').textContent=draft?.status||chatError||(!chatPeers.length?'Других подключённых рабочих мест пока нет.':'История хранится на локальном шлюзе организации.');
+}
+el('olderMessages').onclick=()=>{if(dialog)loadDialog(dialog).catch(()=>{});};
+el('chatMessages').addEventListener('scroll',markVisibleChat);
+window.addEventListener('scroll',markVisibleChat);
 el('chatPeer').onchange=()=>renderChat().catch(()=>{});
+el('chatSearch').oninput=()=>renderChat().catch(()=>{});
+window.addEventListener('focus',()=>renderChat().catch(()=>{}));
+document.addEventListener('visibilitychange',()=>renderChat().catch(()=>{}));
 el('chatForm').onsubmit=async event=>{
  event.preventDefault();
- const to=el('chatPeer').value,text=el('chatText').value.trim();
- if(!to||!text)return;
+ const input=el('chatText'),to=el('chatPeer').value,text=input.value.trim();
+ const draft=textDrafts.get(to);
+ if(!draft||!text||to!==composerPeer||draft.sending)return;
+ draft.sending=true;
  const button=el('chatForm').querySelector('button');button.disabled=true;
+ draft.status='Отправляем…';
+ el('chatStatus').textContent=draft.status;
  try{
-  const result=await chrome.runtime.sendMessage({type:'chat-send',to,text});
-  if(!result?.ok)throw Error(result?.error||'Не удалось отправить сообщение');
-  el('chatText').value='';el('chatStatus').textContent='Отправляем…';
- }catch(error){el('chatStatus').textContent=error.message||'Ошибка отправки';}
- finally{button.disabled=false;}
+  await draft.send({to,text});
+  if(textDrafts.get(composerPeer)===draft&&input.value.trim()===text)input.value='';
+  if(draft.text.trim()===text)draft.text='';
+  draft.status='Сохранено на локальном шлюзе';
+ }catch(error){draft.status=error.message||'Ошибка отправки';}
+ finally{
+  draft.sending=false;
+  if(textDrafts.get(composerPeer)===draft){
+   button.disabled=el('chatPeer').value!==composerPeer;
+   el('chatStatus').textContent=draft.status;
+  }
+ }
 };
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
- if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError))renderChat().catch(()=>{});
+ if(area==='session'&&dialog&&changes.chatReceipts){
+  for(const receipt of changes.chatReceipts.newValue??[])dialog.receipts.set(receipt.id,receipt);
+ }
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision||changes.chatTasks))renderChat().catch(()=>{});
+ if(area==='session'&&(changes.chatPeers||changes.chatCards)&&!chatWindow)render().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }
@@ -259,3 +692,4 @@ el('updateWidget').onclick=async()=>{
   button.disabled=false;
  }
 };
+

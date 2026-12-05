@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 
-test('the widget acknowledges a routed test call only after saving its card', {timeout:3000}, async t=>{
+test('the widget saves test calls before acknowledgement and restores unread state', {timeout:3000}, async t=>{
  const testId='test:12345678-1234-4234-8234-123456789abc';
  const call={type:'call',id:testId,phone:'Тестовый звонок',clients:[]};
  const credentials={address:'wss://127.0.0.1:8765/ws',token:'a'.repeat(64)};
@@ -35,7 +36,7 @@ test('the widget acknowledges a routed test call only after saving its card', {t
  };
  globalThis.chrome={
   storage:{
-   local:{get:async()=>credentials},
+   local:{get:async()=>credentials,set:async change=>Object.assign(credentials,change)},
    session:{
     get:async()=>({...session}),
     set:async change=>{
@@ -97,4 +98,16 @@ test('the widget acknowledges a routed test call only after saving its card', {t
  await socket.receive(ordinary);
  assert.deepEqual(session.calls,[ordinary,call]);
  assert.deepEqual(sent,[credentials.token,'received:'+testId]);
+
+ const read=Array.from({length:101},()=>randomUUID());
+ credentials.chatReadState={scope:'installation',read,unread:[{id:randomUUID(),from:'peer'}]};
+ const missed={id:randomUUID(),from:'peer'};
+ await socket.receive({type:'chat-history',self:'self',scope:'installation',peers:[{id:'peer'}],messages:[],
+  unread:[missed,...read.map(id=>({id,from:'peer'}))]});
+ assert.deepEqual(session.chatUnread,[missed]);
+ assert.deepEqual(session.chatMessages,[]);
+ assert.deepEqual(sent.slice(2).map(JSON.parse),[
+  {type:'chat-receipt',ids:read.slice(0,100),read:true},
+  {type:'chat-receipt',ids:read.slice(100),read:true}
+ ]);
 });

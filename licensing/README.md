@@ -22,3 +22,22 @@ Apply migration 004 on existing DB. Enable CB_BILLING_TEST_ENABLED=1 only on an 
 
 ## 0.14.0 test upgrades
 periods=0 purchases the difference between current and requested total seats for remaining subscription seconds at current tariff, rounded up to kopeck. Existing expiry unchanged; quote frozen for at most 30 minutes and never past subscription expiry. Active decreases not supported. Policy provisional and test-only. Owner shows recent orders and event counts, not actual revenue. No schema migration required.
+
+## Import a complete pilot release
+
+From the source checkout, prepare the three archives and their SHA-256 records:
+
+```bash
+php scripts/prepare-pilot-release.php "$SOURCE_SHA" CallBridge-Setup-0.57.0-x64.exe app-debug.apk widget.zip "$AAPT" ./pilot-candidate
+```
+
+`AAPT` is the path to the executable from Android SDK Build Tools. The command checks the checkout SHA, the Windows installer filename, product name and version embedded in its resources, the Android application ID and version, and every file in the widget ZIP. The new directory contains three import-ready ZIPs and `candidate.json` for review. Use the original build outputs from the specified commit.
+
+Verify the Windows, Android and widget packages from one commit and approve the SHA-256 and size of each ZIP in `PilotArtifacts.php`. From the deployment checkout, an operator with access to the private package directory can run:
+
+```bash
+php licensing/bin/import-pilot-release.php "$APPROVED_SHA" "$CB_PILOT_PACKAGES_DIR" windows.zip android.zip widget.zip
+```
+
+The command accepts an approved Windows archive containing one `CallBridge-Setup-<version>-x64.exe`, an approved Android archive containing one `app-debug.apk` and the approved widget ZIP. The three approvals must identify the supplied commit. The installer filenames served by the site stay the same. The catalog changes in one operation after all files have been verified and staged. For a single pilot archive, the owner can still use the existing upload page.
+

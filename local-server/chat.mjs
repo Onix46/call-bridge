@@ -1,56 +1,297 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rename,writeFile,rm} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
 export const MAX_CHAT_LENGTH=2000;
 export const MAX_CHAT_HISTORY=100;
+export const CHAT_PAGE_SIZE=30;
 const MAX_MESSAGES=5000;
+const MAX_GROUPS=100;
+const MAX_GROUP_MEMBERS=25;
+const MAX_TASKS=500;
+const taskStatuses=new Set(['open','doing','done']);
+export function cleanChatText(value,max=MAX_CHAT_LENGTH){
+ if(typeof value!=='string')return null;
+ const text=value.trim();
+ return text&&text.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text)?text:null;
+}
 export function validateChatMessage(input, sender, workstations) {
  if(!input || input.type!=='chat-send' || typeof input.to!=='string' || typeof input.text!=='string') return null;
  const to=workstations.find(w=>w.id===input.to && w.enabled!==false);
  if(!to || to.id===sender || !workstations.some(w=>w.id===sender && w.enabled!==false)) return null;
- const text=input.text.trim();
- if(!text || text.length>MAX_CHAT_LENGTH || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text))return null;
- return {id:randomUUID(),from:sender,to:to.id,text,time:Date.now()};
+ const text=cleanChatText(input.text);
+ if(!text)return null;
+ const card=input.card===undefined?undefined:cleanClientCard(input.card);
+ if(card===null)return null;
+ return {id:randomUUID(),from:sender,to:to.id,text,time:Date.now(),...(card?{card}:{})};
+}
+function cleanClientCard(fields){
+ if(!Array.isArray(fields)||!fields.length||fields.length>16)return null;
+ const card=[];
+ for(const field of fields){
+  const label=cleanChatText(field?.label,80),value=cleanChatText(field?.value,500);
+  if(!label||!value)return null;
+  card.push({label,value});
+ }
+ return card.reduce((length,field)=>length+field.label.length+field.value.length,0)<=2000?card:null;
+}
+function validDueDate(value){
+ if(value==='')return true;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const date=new Date(value);
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+async function readJson(path){
+ try{return JSON.parse(await readFile(path,'utf8'));}
+ catch(error){if(error.code!=='ENOENT')throw error;}
+}
+async function saveJson(path,data){
+ await mkdir(dirname(path),{recursive:true,mode:0o700});
+ const temporary=path+'.'+randomUUID()+'.tmp';
+ try{
+  await writeFile(temporary,JSON.stringify(data),{flag:'wx',mode:0o600});
+  await rename(temporary,path);
+ }finally{await rm(temporary,{force:true}).catch(()=>{});}
 }
 export function localChatStore(path='chat-messages.json') {
+ const sharedPath=path+'.workspace.json';
  let messages=[];
+ let groupMessages=[];
+ let groups=[];
+ let tasks=[];
+ let groupRevision=0;
  let queue=Promise.resolve();
- let loaded=false;
- const load=async()=>{
-  if(loaded)return;
-  try{
-   const data=JSON.parse(await readFile(path,'utf8'));
-   if(!Array.isArray(data))throw Error('Invalid local chat data');
-   messages=data.filter(m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time)).slice(-MAX_MESSAGES);
-  }catch(e){if(e.code!=='ENOENT')throw e;}
-  loaded=true;
+ let loading;
+ const load=()=>loading??=(async()=>{
+  const [direct,shared]=await Promise.all([readJson(path),readJson(sharedPath)]);
+  const combined=direct!==undefined&&!Array.isArray(direct);
+  const directList=combined?direct?.messages:direct??[];
+  const workspace=shared??(combined?direct:{messages:[],groups:[],tasks:[]});
+  if(!Array.isArray(directList)||!Array.isArray(workspace?.messages)||!Array.isArray(workspace.groups)||(workspace.tasks!==undefined&&!Array.isArray(workspace.tasks)))throw Error('Invalid local chat data');
+  const valid=m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time);
+  const next=directList.filter(m=>valid(m)&&!m.group).slice(-MAX_MESSAGES);
+  const nextGroupMessages=workspace.messages.filter(m=>valid(m)&&m.group).slice(-MAX_MESSAGES);
+  if(combined){
+   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[]});
+   await saveJson(path,next);
+  }
+  messages=next;
+  groupMessages=nextGroupMessages;
+  groups=workspace.groups;
+  tasks=workspace.tasks??[];
+ })().catch(error=>{loading=undefined;throw error;});
+ const update=change=>{
+  const job=queue.then(async()=>{
+   await load();
+   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,result}=change();
+   if(next!==messages){
+    await saveJson(path,next);
+    messages=next;
+   }
+   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks){
+    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks});
+    groupMessages=nextGroupMessages;
+    if(groups!==nextGroups)groupRevision++;
+    groups=nextGroups;
+    tasks=nextTasks;
+   }
+   return result;
+  });
+  queue=job.catch(()=>{});
+  return job;
  };
+ const lookup=id=>groups.find(group=>group.id===id);
+ const member=(group,seat)=>group?.members.find(entry=>entry.seat===seat);
+ const groupCanRead=(message,seat)=>{
+  const entry=member(lookup(message.to),seat);
+  return Boolean(entry&&message.audience?.some(recipient=>recipient.seat===seat&&recipient.grant===entry.grant));
+ };
+ function view(message,seat){
+  const {audience,groupReceipts,uploadDigest,uploadRequestId,submissionId,...visible}=message;
+  if(!message.group)return visible;
+  if(!groupCanRead(message,seat))return null;
+  const entry=audience.find(recipient=>recipient.seat===seat);
+  if(seat!==message.from)return {...visible,...groupReceipts?.[entry.grant]};
+  const receipts=Object.values(groupReceipts??{});
+  return {...visible,recipientCount:audience.length-1,deliveredCount:receipts.filter(r=>r.deliveredAt).length,readCount:receipts.filter(r=>r.readAt).length};
+ }
+ function accessible(workstation,peer,workstations){
+  const enabled=new Set(workstations.filter(w=>w.enabled!==false).map(w=>w.id));
+  if(!enabled.has(workstation)||peer!==undefined&&(!enabled.has(peer)||peer===workstation))return [];
+  const direct=messages.filter(m=>(m.from===workstation||m.to===workstation)&&
+   (peer===undefined||m.from===peer||m.to===peer)&&enabled.has(m.from===workstation?m.to:m.from));
+  return peer===undefined?[...direct,...groupMessages.filter(m=>groupCanRead(m,workstation))]:direct;
+ }
+ function recent(visible,workstation,combined){
+  const ordered=combined?visible.sort((a,b)=>a.time-b.time):visible;
+  return ordered.slice(-MAX_CHAT_HISTORY).map(m=>view(m,workstation));
+ }
  return {
   async load(){await load();},
+  view,
+  groupCanRead,
+  groupRevision:()=>groupRevision,
+  tasksFor(seat){return tasks.filter(task=>task.from===seat||task.to===seat);},
+  createTask({to,title,description='',due='',submissionId},actor,allowed){
+   const name=cleanChatText(title,120);
+   const details=description===''?'':cleanChatText(description,1200);
+   if(!name||details===null||!validDueDate(due)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
+   return update(()=>{
+    if(to===actor||!allowed(actor))throw Error('Invalid assignee');
+    const duplicate=tasks.find(task=>task.id===submissionId);
+    if(duplicate){
+     if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due)throw Error('Task ID already used');
+     return {result:duplicate};
+    }
+    if(!allowed(to))throw Error('Invalid assignee');
+    if(tasks.length>=MAX_TASKS)throw Error('Task storage full');
+    const time=Date.now();
+    const task={id:submissionId,from:actor,to,title:name,description:details,due,status:'open',revision:1,createdAt:time,updatedAt:time};
+    return {nextTasks:[...tasks,task],result:task};
+   });
+  },
+  changeTask({id,status,revision},actor,allowed){
+   if(!taskStatuses.has(status)||!Number.isInteger(revision)||revision<1)return Promise.reject(Error('Invalid task status'));
+   return update(()=>{
+    const task=tasks.find(item=>item.id===id);
+    if(!allowed()||task?.to!==actor)throw Error('Task cannot be updated');
+    if(task.status===status&&task.revision===revision+1)return {result:task};
+    if(task.revision!==revision)throw Error('Task has changed');
+    if(task.status===status)return {result:task};
+    const updated={...task,status,revision:task.revision+1,updatedAt:Date.now()};
+    return {nextTasks:tasks.map(item=>item===task?updated:item),result:updated};
+   });
+  },
+  groupsFor(seat,workstations){
+   const enabled=new Set(workstations.filter(w=>w.enabled!==false).map(w=>w.id));
+   return groups.filter(group=>member(group,seat)).map(group=>({
+    id:group.id,name:group.name,group:true,editable:group.owner===seat,
+    members:group.members.map(entry=>entry.seat).filter(id=>enabled.has(id))
+   }));
+  },
+  hasGroup(id,seat){return Boolean(member(lookup(id),seat));},
+  groupGrant(id,seat){return member(lookup(id),seat)?.grant;},
+  saveGroup({id,name,members,submissionId},actor,allowed){
+   const title=cleanChatText(name,80);
+   if(!title||!Array.isArray(members)||members.length>MAX_GROUP_MEMBERS||members.some(seat=>typeof seat!=='string')||
+    submissionId!==undefined&&(id!==undefined||typeof submissionId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(submissionId)))return Promise.reject(Error('Invalid group'));
+   const selected=[...new Set([actor,...members])];
+   const creation=submissionId===undefined?undefined:{
+    id:submissionId,
+    hash:createHash('sha256').update(JSON.stringify([title,[...selected].sort()])).digest('hex')
+   };
+   return update(()=>{
+    if(!allowed(actor)||selected.length<2||selected.length>MAX_GROUP_MEMBERS)throw Error('Invalid group');
+    const prior=creation&&groups.find(item=>item.owner===actor&&item.creation?.id===creation.id);
+    if(prior){
+     if(prior.creation.hash!==creation.hash)throw Error('Group submission ID already used');
+     return {result:{id:prior.id,affected:new Set([actor])}};
+    }
+    const existing=id===undefined?null:lookup(id);
+    if((id!==undefined&&existing?.owner!==actor)||(!existing&&groups.length>=MAX_GROUPS)||!selected.every(allowed))throw Error('Invalid group');
+    const group={...existing,id:existing?.id??'group:'+randomUUID(),owner:actor,name:title,
+     members:selected.map(seat=>member(existing,seat)??{seat,grant:randomUUID()}),...(creation?{creation}:{})};
+    return {nextGroups:existing?groups.map(item=>item===existing?group:item):[...groups,group],result:{id:group.id,affected:new Set([...selected,...(existing?.members??[]).map(entry=>entry.seat)])}};
+   });
+  },
+  appendGroup(message,allowed,enabled){
+   return update(()=>{
+    const group=lookup(message.to);
+    if(!allowed()||!member(group,message.from))throw Error('Group access denied');
+    const record={...message,group:true,audience:group.members.filter(entry=>enabled(entry.seat))};
+    return {nextGroupMessages:[...groupMessages,record].slice(-MAX_MESSAGES),result:record};
+   });
+  },
+  sendMessage(message,{group,submissionId,allowed,enabled}){
+   return update(()=>{
+    const channel=group?lookup(message.to):null;
+    if(!allowed()||(group&&!member(channel,message.from)))throw Error('Chat access denied');
+    const matches=item=>item.from===message.from&&item.submissionId===submissionId;
+    const prior=submissionId&&(messages.find(matches)??groupMessages.find(matches));
+    if(prior){
+     if(prior.to!==message.to||prior.text!==message.text||JSON.stringify(prior.card)!==JSON.stringify(message.card)||
+      Boolean(prior.group)!==group||group&&!groupCanRead(prior,message.from))throw Error('Message ID already used');
+     return {result:{message:prior,duplicate:true}};
+    }
+    const saved={
+     ...message,
+     ...(submissionId?{submissionId}:{}),
+     ...(group?{group:true,audience:channel.members.filter(entry=>enabled(entry.seat))}:{})
+    };
+    const result={message:saved,duplicate:false};
+    return group?{nextGroupMessages:[...groupMessages,saved].slice(-MAX_MESSAGES),result}:
+     {next:[...messages,saved].slice(-MAX_MESSAGES),result};
+   });
+  },
+  async groupAttachment(id,seat){
+   await load();
+   return groupMessages.find(message=>message.attachment?.id===id&&groupCanRead(message,seat))??null;
+  },
+  async attachmentIds(){
+   await load();
+   return new Set([...messages,...groupMessages].flatMap(message=>message.attachment?.id?[message.attachment.id]:[]));
+  },
   async history(workstation, peer, workstations){
    await load();
-   if(!workstations.some(w=>w.id===workstation&&w.enabled!==false))return [];
-   if(peer!==undefined&&(!workstations.some(w=>w.id===peer&&w.enabled!==false)||peer===workstation))return [];
-   return messages.filter(m=>(m.from===workstation||m.to===workstation)&&
-    (peer===undefined||m.from===peer||m.to===peer)&&
-    workstations.some(w=>w.id===(m.from===workstation?m.to:m.from)&&w.enabled!==false)).slice(-MAX_CHAT_HISTORY);
+   return recent(accessible(workstation,peer,workstations),workstation,peer===undefined);
   },
-  async append(message) {
-   const job=queue.then(async()=>{
-    await load();
-    const next=[...messages,message].slice(-MAX_MESSAGES);
-    await mkdir(dirname(path),{recursive:true,mode:0o700});
-    const temporary=path+'.'+randomUUID()+'.tmp';
-    try{
-     await writeFile(temporary,JSON.stringify(next),{flag:'wx',mode:0o600});
-     await rename(temporary,path);
-     messages=next;
-    }finally{await rm(temporary,{force:true}).catch(()=>{});}
-    return message;
+  async snapshot(workstation,workstations){
+   await load();
+   const visible=accessible(workstation,undefined,workstations);
+   const unread=[];
+   for(const message of visible){
+    if(message.from===workstation)continue;
+    const grant=message.group?member(lookup(message.to),workstation)?.grant:null;
+    const readAt=grant?message.groupReceipts?.[grant]?.readAt:message.readAt;
+    if(!readAt)unread.push({id:message.id,from:message.group?message.to:message.from});
+   }
+   return {messages:recent(visible,workstation,true),unread};
+  },
+  async page(workstation,peer,before){
+   await load();
+   const dialog=lookup(peer)?
+    groupMessages.filter(m=>m.to===peer&&groupCanRead(m,workstation)):
+    messages.filter(m=>(m.from===workstation&&m.to===peer)||(m.from===peer&&m.to===workstation));
+   const end=before===undefined?dialog.length:dialog.findIndex(m=>m.id===before);
+   if(end<0)return {messages:[],before:null};
+   const start=Math.max(0,end-CHAT_PAGE_SIZE);
+   return {messages:dialog.slice(start,end).map(m=>view(m,workstation)),before:start>0?dialog[start].id:null};
+  },
+  receipt(workstation,ids,read,allowed){
+   const selected=new Set(ids);
+   return update(()=>{
+    const changed=[];
+    const now=Date.now();
+    const apply=message=>{
+     if(!selected.has(message.id)||!allowed(message.from,message.group))return message;
+     if(message.group?message.from===workstation||!groupCanRead(message,workstation):message.to!==workstation)return message;
+     const grant=message.group?member(lookup(message.to),workstation).grant:null;
+     const previous=grant?message.groupReceipts?.[grant]??{}:message;
+     if(previous.deliveredAt&&(!read||previous.readAt))return message;
+     const receipt={deliveredAt:previous.deliveredAt??now};
+     if(read)receipt.readAt=previous.readAt??now;
+     const updated=grant?{...message,groupReceipts:{...message.groupReceipts,[grant]:receipt}}:{...message,...receipt};
+     changed.push(updated);
+     return updated;
+    };
+    const next=messages.map(apply);
+    const directChanged=changed.length>0;
+    const nextGroupMessages=groupMessages.map(apply);
+    return {
+     next:directChanged?next:messages,
+     nextGroupMessages:changed.some(message=>message.group)?nextGroupMessages:groupMessages,
+     result:changed
+    };
    });
-   queue=job.catch(()=>{});
-   return job;
+  },
+  async findUpload(from,requestId){
+   await load();
+   const matches=m=>m.from===from&&m.uploadRequestId===requestId;
+   return messages.find(matches)??groupMessages.find(matches)??null;
+  },
+  append(message) {
+   return update(()=>({next:[...messages,message].slice(-MAX_MESSAGES),result:message}));
   }
  };
 }
+

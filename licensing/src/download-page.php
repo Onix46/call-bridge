@@ -38,6 +38,8 @@ foreach(PilotPackages::TYPES as $k=>[$title,$platform,$filename]){
  else $html.='<p class="muted">Проверенный пакет ещё не размещён.</p>';
  $a=PilotArtifacts::APPROVED[$k];
  $canImport=$ready['zip']&&$ready['storage']&&$ready['uploads']&&$ready['limit']>=$a['bytes'];
- $html.='<details><summary>Разместить утвержденный архив</summary><p><a href="https://github.com/Onix46/call-bridge/actions/artifacts/'.$a['id'].'">Скачать архив из GitHub Actions</a> (нужен доступ к репозиторию).</p><form method="post" enctype="multipart/form-data" action="/account/downloads">'.csrf().'<input type="hidden" name="kind" value="'.h($k).'"><label>Оригинальный ZIP из GitHub<input type="file" name="archive" accept=".zip,application/zip" required></label><button'.($canImport?'':' disabled').'>Проверить и разместить</button></form>'.($canImport?'':'<p class="notice">Настройки хостинга пока не позволяют импортировать этот архив.</p>').'</details></article>';
+ $archiveLink=isset($a['id'])?'<p><a href="https://github.com/Onix46/call-bridge/actions/artifacts/'.$a['id'].'">Скачать архив из GitHub Actions</a> (нужен доступ к репозиторию).</p>':'';
+ $html.='<details><summary>Разместить утвержденный архив</summary>'.$archiveLink.'<form method="post" enctype="multipart/form-data" action="/account/downloads">'.csrf().'<input type="hidden" name="kind" value="'.h($k).'"><label>Утвержденный ZIP<input type="file" name="archive" accept=".zip,application/zip" required></label><button'.($canImport?'':' disabled').'>Проверить и разместить</button></form>'.($canImport?'':'<p class="notice">Настройки хостинга пока не позволяют импортировать этот архив.</p>').'</details></article>';
 }
 page('Пилотные загрузки',$html.'</div><p><a href="/owner">Управление сервисом</a></p>');
+
