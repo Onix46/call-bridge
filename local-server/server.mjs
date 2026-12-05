@@ -7,6 +7,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import {clientDirectory} from './clients.mjs';
+import {bitrix24Connection,bitrix24Fields} from './bitrix24.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
@@ -32,6 +33,8 @@ function chatPath(settings){
  return 'chat-data/'+id+'/messages.json';
 }
 let chatScope=chatPath(storedLicense);
+const crm=bitrix24Connection(()=>licensing&&chatScope!==chatPath(null)?dirname(chatScope):null);
+const clientFields=()=>crm.status().enabled?[...clients.fields(),...bitrix24Fields]:clients.fields();
 let chat=localChatStore(chatScope);
 let files=localFileStore(join(dirname(chatPath(storedLicense)),'files'));
 await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
@@ -303,7 +306,12 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  if(seen.has(id))return reply(200,{duplicate:true});
  seen.set(id,Date.now());
  markPhone(source);
- const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:clients.lookup(p.phone)};
+ const account=licensing;
+ const routed=recipients(config,source.id);
+ const contacts=routed.some(canDeliver)?await crm.lookup(p.phone):[];
+ const event={type:'call',id,source:source.name,phone:p.phone,name:String(p.name||'').slice(0,200),time:p.time,clients:contacts.length?contacts:clients.lookup(p.phone)};
+ if(account!==licensing||authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''))?.id!==source.id)
+  return reply(200,{ok:true});
  const allowed=new Set(recipients(config,source.id));
  broadcast(event,allowed);
  return reply(200,{ok:true});
@@ -328,7 +336,7 @@ server.on('upgrade',(req,socket,head)=>{
   return;
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
- c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clients.fields()}));
+ c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clientFields()}));
  await chatHistory(c);
  onboarding?.mark('widget');reportRoute();
  });
@@ -385,14 +393,14 @@ const admin=startAdmin(()=>config,next=>{
  }
  for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);
  reportSetup();
-},clients,pairing,{
+},clients,crm,pairing,{
  setup:()=>{
   const phones=recentlySeenPhones();
   const workstations=activeWorkstations();
   const excel=clients.status();
   const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:workstations.size,excelLoaded:excel.loaded});
   const tls=tlsStatus(s.addresses);
-  return {...s,addresses:tls.addresses,tls,excel,caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,
+  return {...s,addresses:tls.addresses,tls,excel,crm:crm.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,
    discovery:discoveryRecord(secure,tls.addresses),connectedPhones:phones.length,routeReady:setupRoute(phones,workstations).size>0,
    testConfirmed:onboarding?.testConfirmed()??false};
  },
@@ -413,7 +421,7 @@ const admin=startAdmin(()=>config,next=>{
  deviceCancel:()=>{deviceFlow=null;return {cancelled:true};},
  activate:async code=>{if(licensing)throw Error('Установка уже активирована');return installLicense(await activate(loadAuthority(),code));}
 },()=>{
- const message=JSON.stringify({type:'client-fields',fields:clients.fields()});
+ const message=JSON.stringify({type:'client-fields',fields:clientFields()});
  for(const client of sockets.clients){
   if(client.workstation&&client.readyState===WebSocket.OPEN&&canDeliver(client.workstation))client.send(message);
  }

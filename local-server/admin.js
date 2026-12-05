@@ -251,6 +251,7 @@ async function refreshSetup() {
  fillAddresses($('networkAddress'), setup.addresses);
  if (ready) updateHealthLink();
  renderExcel(setup.excel);
+ renderCrm(setup.crm);
 }
 $('networkAddress').onchange = updateHealthLink;
 bind('refreshSetup', () => Promise.all([refreshSetup(), refreshLicense()]));
@@ -270,6 +271,30 @@ bind('downloadCa', async () => {
  link.click();
  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
+
+function renderCrm(state) {
+ $('crmForm').hidden = !state.available;
+ $('crmDisable').hidden = !state.enabled;
+ $('crmState').textContent = state.enabled ? 'Подключён' :
+  (state.available ? 'Подключение не настроено' : 'Сначала активируйте Call Bridge Server.');
+}
+
+async function updateCrm(webhook) {
+ $('crmSave').disabled = $('crmDisable').disabled = true;
+ try {
+  renderCrm(await api('/crm-config', {webhook}));
+  $('crmForm').reset();
+  $('crmStatus').textContent = webhook ? 'Битрикс24 подключён.' : 'Битрикс24 отключён.';
+ } finally {
+  $('crmSave').disabled = $('crmDisable').disabled = false;
+ }
+}
+const crmError = error => { $('crmStatus').textContent = error; };
+$('crmForm').onsubmit = event => {
+ event.preventDefault();
+ run(() => updateCrm($('crmWebhook').value), crmError);
+};
+bind('crmDisable', () => updateCrm(null), crmError);
 
 async function updateExcel(action) {
  $('uploadExcel').disabled = $('reload').disabled = true;

@@ -11,6 +11,7 @@ function cbHostConfig(): void {
   putenv($env.'='.$value);
  }
  putenv('CB_PILOT_PACKAGES_DIR='.$dir.'/pilot-packages');
+ putenv('CB_SITE_DOCUMENTS_DIR='.$dir.'/site-documents');
  putenv('CB_DB_DSN=mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname=u3592131_callbridge;charset=utf8mb4');
  putenv('CB_DB_USER=u3592131_callbridge_user');
  putenv('CB_PUBLIC_ORIGIN=https://xn--80ab3bgmd.xn--p1ai');
