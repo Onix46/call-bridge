@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
  private int generation=0;
  private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private boolean alive(){return !isFinishing()&&!isDestroyed();}
- private boolean paired(){return prefs.getString("token","").matches("[a-f0-9]{64}")&&prefs.getString("url","").startsWith("https://");}
+ private boolean paired(){return PhonePresence.isPaired(this);}
  private TextView text(LinearLayout parent,String value,int size,boolean bold){
   TextView view=new TextView(this);
   view.setText(value);

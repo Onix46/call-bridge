@@ -6,6 +6,7 @@ import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.Operation;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.Worker;
@@ -22,12 +23,18 @@ public class PhonePresence extends Worker {
   super(context, parameters);
  }
 
- public static void start(Context context) {
+ static boolean isPaired(Context context) {
+  var preferences = context.getSharedPreferences("settings", 0);
+  return preferences.getString("url", "").startsWith("https://")
+   && preferences.getString("token", "").matches("[a-f0-9]{64}");
+ }
+
+ public static Operation start(Context context) {
   Constraints network = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
   WorkManager manager = WorkManager.getInstance(context);
   manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
    new PeriodicWorkRequest.Builder(PhonePresence.class, 15, TimeUnit.MINUTES).setConstraints(network).build());
-  manager.enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.REPLACE,
+  return manager.enqueueUniqueWork(IMMEDIATE, ExistingWorkPolicy.REPLACE,
    new OneTimeWorkRequest.Builder(PhonePresence.class).setConstraints(network).build());
  }
 
