@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
-// Only CI archives whose exact digest has been reviewed and committed.
-// No access token, temporary signed URL or executable content is stored here.
+
+// Reviewed pilot archives built from the same source tree.
 final class PilotArtifacts {
  public const APPROVED=[
-  'windows'=>['id'=>15619001124,'sha256'=>'dee03bef71e3f6f32af3ed8bdf39dd7cd84c8f667b688e327f5f17795d068780','commit'=>'7f048065c62dfc086e5610d15ed0e43a3f4906b4','version'=>'0.56.0','bytes'=>23690255],
-  'android'=>['id'=>15598070029,'sha256'=>'f238a04bc3a8586771d572bd28ca8b76f5a2acd4a49b5dd4257d2dc03fe39c42','commit'=>'125f2635bc84a11bf618b36b3ab94c6114cd755a','version'=>'0.52.1','bytes'=>2531700],
-  'widget'=>['id'=>15615116685,'sha256'=>'3309d6f7a67dd8685d89d4fde8c3f39eebc84745f5a1c4428b1381226d5f0a9c','commit'=>'71cbf448264f2b5cf6b9831590ac07744a6932f8','version'=>'0.55.0','bytes'=>13359]
+  'windows'=>['sha256'=>'419c18b9ce36e037bf1d9434fd4c252ae45c172b3a1cca2b12b91bb23bcdfe6d','commit'=>'6cf0807c6446c109cb59d0b07ad3096d3cc87fd0','version'=>'0.57.0','bytes'=>23709381],
+  'android'=>['sha256'=>'daef7b109b724e29c922529145d994df6324e973f98f721e8005f85f95c81e60','commit'=>'6cf0807c6446c109cb59d0b07ad3096d3cc87fd0','version'=>'0.52.2','bytes'=>2427486],
+  'widget'=>['sha256'=>'563c3f42d66ca70364f8b71d9952784571a99cf56b013ea916faf4f058b22d16','commit'=>'6cf0807c6446c109cb59d0b07ad3096d3cc87fd0','version'=>'0.57.0','bytes'=>24814]
  ];
 }

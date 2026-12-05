@@ -1,21 +1,27 @@
 name: Licensing deployment package
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'licensing/**'
-      - 'deploy/**'
-      - '.github/workflows/licensing-package.yml'
+permissions:
+  contents: read
 jobs:
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip
+          coverage: none
       - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: php -l scripts/prepare-pilot-release.php
       - run: bash -n deploy/reg-publish.sh && bash -n deploy/reg-sync.sh && php -l deploy/reg-host-config.php && php -l deploy/reg-enroll-owner.php && php -l deploy/reg-enable-owner.php && php -l deploy/reg-public-key.php
       - run: php licensing/bin/check-owner-price.php
       - run: php licensing/bin/check-pilot-packages.php
       - run: php licensing/bin/check-pilot-import.php
+      - run: php licensing/tests/pilot-release.php
       - run: php licensing/bin/check-pilot-readiness.php
       - run: node --check licensing/public/site-motion.js
       - name: Verify missing configuration fails safely

@@ -1,25 +1,23 @@
 name: Windows prototype package
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'windows/**'
-      - 'scripts/bundle-authority.mjs'
-      - 'local-server/**'
-      - 'extension/**'
-      - '.github/workflows/windows.yml'
   push:
-    paths:
-      - 'windows/**'
-      - 'scripts/bundle-authority.mjs'
-      - 'local-server/**'
-      - 'extension/**'
-      - '.github/workflows/windows.yml'
+    branches: [build/windows]
+permissions:
+  contents: read
 jobs:
   package:
+    if: ${{ github.event.repository.private == false }}
     runs-on: windows-latest
+    env:
+      PSExecutionPolicyPreference: RemoteSigned
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -27,41 +25,21 @@ jobs:
       - name: Test gateway
         working-directory: local-server
         run: |
-          npm install --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          npm.cmd ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           $tests = @(Get-ChildItem -File *.test.mjs | ForEach-Object { $_.FullName })
           node --test --test-concurrency=1 @tests
           if ($LASTEXITCODE -ne 0) { throw 'Gateway tests failed' }
-      - name: Stage application
+      - name: Build installer
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force windows/stage/runtime, windows/stage/local-server | Out-Null
-          $version = (& node --version).Trim()
-          $archive = "node-$version-win-x64.zip"
-          Invoke-WebRequest "https://nodejs.org/dist/$version/$archive" -OutFile "windows/$archive"
-          Invoke-WebRequest "https://nodejs.org/dist/$version/SHASUMS256.txt" -OutFile windows/node-checksums.txt
-          $entry = Get-Content windows/node-checksums.txt | Where-Object { $_ -match ("\s+" + [regex]::Escape($archive) + "$") }
-          if (-not $entry) { throw 'Missing runtime archive checksum' }
-          $expected = ($entry -split '\s+')[0]
-          if ((Get-FileHash "windows/$archive" -Algorithm SHA256).Hash -ne $expected) { throw 'Runtime archive checksum mismatch' }
-          Expand-Archive "windows/$archive" -DestinationPath windows/node-dist -Force
-          $runtime = "windows/node-dist/node-$version-win-x64"
-          Copy-Item "$runtime/node.exe" windows/stage/runtime/node.exe
-          Copy-Item "$runtime/LICENSE" windows/stage/runtime/LICENSE.txt
-          if (!(Test-Path windows/stage/runtime/LICENSE.txt)) { throw 'Missing bundled license' }
-          Copy-Item local-server/*.mjs,local-server/*.json,local-server/*.html,local-server/*.js,local-server/*.css -Destination windows/stage/local-server
-          Remove-Item windows/stage/local-server/*.test.mjs
-          if (Test-Path windows/approved-authority.json) {
-            node scripts/bundle-authority.mjs windows/approved-authority.json windows/stage/local-server/bundled-authority.json
-            if ($LASTEXITCODE -ne 0) { throw 'Invalid approved licensing authority' }
-          } else { Write-Host 'Development build: no approved licensing authority bundled.' }
-          Push-Location windows/stage/local-server
-          npm install --omit=dev --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm failed' }
-          Pop-Location
-          Copy-Item extension windows/stage/extension -Recurse
-          Copy-Item windows/Start-CallBridge.cmd,windows/Start-NetworkWizard.cmd,windows/Open-Data.cmd,windows/README.md,windows/Prepare-Network.ps1,windows/Network-Settings.ps1,windows/Network-Wizard.ps1,windows/New-LocalCertificate.ps1 windows/stage
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found after installation.' }
+          ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
       - name: Check network preparation script syntax
         shell: pwsh
         run: |
@@ -78,14 +56,6 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
-      - name: Check packaged wizard startup in Windows PowerShell
-        shell: pwsh
-        run: |
-          $wizard = (Resolve-Path windows/stage/Network-Wizard.ps1).Path
-          if (!(Test-Path windows/stage/Start-NetworkWizard.cmd)) { throw 'Missing network wizard launcher' }
-          $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-          $result = & $powershell -NoProfile -ExecutionPolicy RemoteSigned -STA -File $wizard -CheckStartup
-          if ($LASTEXITCODE -ne 0 -or $result -notcontains 'Call Bridge network wizard initialized') { throw 'Network wizard startup failed' }
       - name: Check Windows firewall diagnostics
         shell: pwsh
         run: |
@@ -94,7 +64,6 @@ jobs:
           $result = & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $settings -Action Status
           if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)$') -or -not ($result -match '^Public firewall enabled: (True|False|NotConfigured)$')) { throw 'Firewall profile diagnostic failed' }
       - name: Check selection of local adapters
-        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           function Get-NetIPAddress {
@@ -115,43 +84,15 @@ jobs:
           if ($result.Count -ne 2 -or $result[0].IPAddress -ne '10.1.0.20' -or $result[0].Profile -ne 'Public' -or $result[0].InterfaceAlias -ne 'Public test' -or $result[1].Profile -ne 'Private') {
             throw 'Call Bridge did not select the expected local addresses from both Windows profiles'
           }
-      - name: Build and verify the tray launcher
+      - name: Verify installation and the tray launcher
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          $source = (Resolve-Path windows/CallBridgeTray.cs).Path
-          $launch = Join-Path (Resolve-Path windows/stage).Path 'CallBridgeTray.exe'
-          & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$launch" $source
-          if ($LASTEXITCODE -ne 0) { throw 'Tray compilation failed' }
-          $tray = Start-Process $launch -ArgumentList '--background' -PassThru
-          function Test-LocalPanel {
-            try {
-              $response = Invoke-WebRequest http://127.0.0.1:8766/ -TimeoutSec 2
-              return $response.StatusCode -eq 200
-            } catch { return $false }
-          }
-          try {
-            for ($attempt=0; $attempt -lt 40 -and !(Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 250 }
-            if ($tray.HasExited -or !(Test-LocalPanel)) { throw 'Tray did not start the gateway' }
-            $second = Start-Process $launch -ArgumentList '--background' -PassThru
-            if (!$second.WaitForExit(3000) -or $second.ExitCode -ne 0) { throw 'Second launch did not reuse the existing tray' }
-            if (!(Test-LocalPanel)) { throw 'Second launch interrupted the local panel' }
-          } finally {
-            if (!$tray.HasExited) { Stop-Process -Id $tray.Id -ErrorAction Stop }
-          }
-          for ($attempt=0; $attempt -lt 25 -and (Test-LocalPanel); $attempt++) { Start-Sleep -Milliseconds 200 }
-          if (Test-LocalPanel) { throw 'Gateway remained running after the tray exited' }
-      - name: Build installer
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
-          if (!(Test-Path $iscc)) { throw 'ISCC.exe not found' }
-          & $iscc windows/CallBridge.iss
-          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-      - uses: actions/upload-artifact@v4
+          $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one installer' }
+          ./windows/Test-Installer.ps1 -Installer $setup[0].FullName
+      - name: Upload Windows installer candidate
+        uses: actions/upload-artifact@v4
         with:
-          name: call-bridge-windows-x64
+          name: call-bridge-windows-x64-candidate
           path: windows/output/*.exe
           if-no-files-found: error

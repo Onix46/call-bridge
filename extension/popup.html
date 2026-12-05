@@ -4,7 +4,34 @@
 <main>
 <section id="welcome" hidden><div class="welcome-symbol" aria-hidden="true">≋</div><h1>Добро пожаловать!</h1><p>Подключите своё рабочее место, чтобы получать звонки и находить клиентов.</p><button id="begin" class="primary wide">Подключить рабочее место</button><p class="muted">Регистрация сотрудника на сайте не нужна.</p></section>
 <section id="setup" hidden><h1>Подключение к организации</h1><p>Вставьте приглашение, полученное от администратора вашей компании.</p><label>Приглашение администратора<textarea id="invite" rows="3" autocomplete="off" spellcheck="false" placeholder="Вставьте приглашение"></textarea></label><button id="useInvite" class="primary wide">Подключиться</button><details id="settings"><summary>Расширенные настройки</summary><label>Адрес локального сервера<input id="address" placeholder="https://192.168.1.10:8765" autocomplete="off"></label><label>Одноразовый код<input id="token" type="password" autocomplete="off"></label><button id="probe">Проверить сервер</button> <button id="save">Подключить</button></details><button id="back" class="quiet">Назад</button></section>
-<section id="workspace" hidden><div id="offline" class="notice" hidden><p id="connectionProblem" role="status"></p><button id="retryConnection">Повторить подключение</button></div><div class="toolbar"><h1>Последние звонки</h1><div class="call-actions"><button id="openCallWindow" type="button">Открыть окно</button><button id="clear">Очистить</button></div></div><div id="calls"></div><p id="empty">Звонков пока нет.</p><p class="muted history-note">Последние 20 звонков — только в текущем сеансе браузера.</p><details><summary>Настройки рабочего места</summary>
+<section id="workspace" hidden><div id="offline" class="notice" hidden><p id="connectionProblem" role="status"></p><button id="retryConnection">Повторить подключение</button></div><div id="chatLauncher" class="toolbar"><button id="openChatWindow" type="button" class="wide">Сообщения коллегам <span id="chatUnreadCount"></span></button></div><div class="toolbar call-toolbar"><h1>Последние звонки</h1><div class="call-actions"><button id="openCallWindow" type="button">Открыть окно</button><button id="clear">Очистить</button></div></div><div id="calls"></div><p id="empty">Звонков пока нет.</p><p class="muted history-note">Последние 20 звонков — только в текущем сеансе браузера.</p><section class="chat-panel" aria-label="Личный чат">
+<div class="toolbar"><h2>Сообщения коллегам</h2><button id="toggleTasks" type="button" aria-controls="chatTaskPanel" aria-expanded="false" hidden>Поручения</button></div>
+<section id="chatTaskPanel" aria-label="Поручения" hidden>
+ <details id="taskComposer"><summary>Новое поручение</summary>
+  <form id="chatTaskForm">
+   <label for="taskAssignee">Исполнитель</label><select id="taskAssignee" required></select>
+   <label for="taskTitle">Название</label><input id="taskTitle" required maxlength="120">
+   <label for="taskDescription">Описание</label><textarea id="taskDescription" rows="2" maxlength="1200"></textarea>
+   <label for="taskDue">Срок</label><input id="taskDue" type="date">
+   <button type="submit" class="primary">Назначить</button>
+  </form>
+ </details>
+ <p id="chatTaskStatus" role="status" class="muted"></p>
+ <div id="chatTaskList"></div>
+</section>
+<div class="chat-layout"><aside class="chat-sidebar"><h3>Диалоги</h3><input id="chatSearch" type="search" placeholder="Поиск диалогов" aria-label="Поиск диалогов"><div id="chatPeerList" aria-label="Диалоги"></div><button id="newChatGroup" type="button" class="wide" hidden>Создать группу</button></aside><div class="chat-conversation"><select id="chatPeer" hidden aria-label="Диалог"></select><h3 id="chatPeerTitle">Выберите диалог</h3><button id="editChatGroup" type="button" hidden>Настроить группу</button>
+<form id="chatGroupForm" hidden>
+ <label for="chatGroupName">Название группы</label><input id="chatGroupName" maxlength="80" required>
+ <fieldset id="chatGroupMembers"><legend>Участники</legend></fieldset>
+ <button class="primary" type="submit">Сохранить группу</button> <button id="cancelChatGroup" type="button">Отмена</button>
+ <p id="chatGroupStatus" class="muted" role="status"></p>
+</form>
+<div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+<button id="olderMessages" type="button" class="chat-history-button" hidden>Загрузить предыдущие</button>
+<p id="chatHistoryStatus" role="status" class="muted" hidden></p>
+<form id="chatForm"><label for="chatText">Сообщение</label><textarea id="chatText" maxlength="2000" rows="2" placeholder="Написать сообщение…"></textarea><button type="submit" class="primary">Отправить</button></form>
+<label for="chatFile">Вложение (до 20 МБ)</label><input id="chatFile" type="file"><button id="sendChatFile" type="button">Отправить файл</button><p id="fileStatus" role="status" class="muted"></p><p id="chatStatus" class="muted" role="status"></p></div></div>
+</section><details><summary>Настройки рабочего места</summary>
 <fieldset class="display-settings">
 <legend>Окно входящего звонка</legend>
 <label for="preferredWindow">Открывать при звонке</label>
@@ -15,3 +42,4 @@
 <p id="message" role="status"></p><p id="copyStatus" class="muted" role="status" hidden></p>
 <footer class="updates"><div class="toolbar"><small id="widgetVersion"></small><button id="updateWidget" type="button">Обновить виджет</button></div><p id="updateStatus" role="status" hidden></p><a id="updateDownload" target="_blank" rel="noopener noreferrer" hidden>Открыть загрузки Call Bridge</a></footer>
 </main><script src="popup.js" type="module"></script></body></html>
+
