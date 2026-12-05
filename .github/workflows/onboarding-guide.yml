@@ -1,0 +1,60 @@
+name: Verify the Call Bridge onboarding guide
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/onboarding-guide.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: callbridge_ci
+          MYSQL_USER: cb_test
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5889af0fae10f327c6bdd2f09c632de2db5fef45
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, pdo_mysql, sodium
+          coverage: none
+      - name: Verify the device and guide link for each onboarding step
+        run: |
+          php -l licensing/src/onboarding-view.php
+          php -l licensing/src/client-pilot-page.php
+          php <<'PHP'
+          <?php
+          function h(string $text): string {return htmlspecialchars($text, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');}
+          require 'licensing/src/onboarding-view.php';
+          $steps = array_fill_keys(array_keys(onboardingSteps()), 0);
+          $guides = ['server'=>'windows','login'=>'windows','workstation'=>'widget','widget'=>'widget','android'=>'android','phone'=>'android','route'=>'first-call','test'=>'first-call'];
+          foreach ($guides as $step => $guide) {
+           $html = onboardingView(['pending'=>$step,'steps'=>$steps,'offline'=>[]], true, true);
+           if (!str_contains($html, '<strong>На ') || !str_contains($html, 'href="/account/start#'.$guide.'"')) {
+            throw new RuntimeException('Unexpected guide for '.$step);
+           }
+          }
+          echo "All eight onboarding steps link to the expected guide\n";
+          PHP
+      - name: Verify account activation and the download catalog
+        env:
+          CB_INTEGRATION_TEST: '1'
+          CB_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=callbridge_ci;charset=utf8mb4
+          CB_DB_USER: cb_test
+          CB_DB_PASSWORD: ci-only-password
+          MYSQL_PWD: ci-only-password
+        run: |
+          mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
+          php licensing/tests/mysql-integration.php
