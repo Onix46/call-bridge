@@ -1,0 +1,141 @@
+name: Build Call Bridge pilot with client-card fix
+on:
+  push:
+    branches: [build/pilot-057]
+    paths: [.github/workflows/pilot-057-rebuild.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_SHA: 779cd735a5a7292cc69c4859c1e9bba82615d816
+jobs:
+  windows:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 779cd735a5a7292cc69c4859c1e9bba82615d816
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          architecture: x64
+      - name: Build installer and verify upgrade from v0.56.4
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA) { throw 'Unexpected source commit.' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
+          $setup = (Resolve-Path windows/output/CallBridge-Setup-0.57.0-x64.exe).Path
+          $oldZip = Join-Path $env:RUNNER_TEMP 'windows-0564.zip'
+          gh api repos/Onix46/call-bridge/actions/artifacts/15753760422/zip > $oldZip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ne '9ae0ef4d5ee721f6091b4d1af9001d7243e223690a86417fab2653d16550156d') {
+            throw 'Windows v0.56.4 archive verification failed.'
+          }
+          $old = Join-Path $env:RUNNER_TEMP 'windows-0564'
+          Expand-Archive -LiteralPath $oldZip -DestinationPath $old
+          ./windows/Test-Installer.ps1 -Installer $setup -PreviousInstaller (Join-Path $old 'CallBridge-Setup-0.56.4-x64.exe')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pilot-exe
+          path: windows/output/CallBridge-Setup-0.57.0-x64.exe
+          if-no-files-found: error
+  browser:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 779cd735a5a7292cc69c4859c1e9bba82615d816
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify onboarding protocol and messenger in Chromium
+        env:
+          CALL_BRIDGE_UNSAFE_TEST_ONLY: '1'
+          CB_TEST_OPENSSL: '1'
+        run: |
+          npm ci --no-audit --no-fund --prefix local-server
+          node --test --test-concurrency=1 local-server/*.test.mjs
+          node --test extension/*.test.mjs scripts/crx3.test.mjs
+          npm install --no-save --package-lock=false @playwright/test@1.57.0 ws@8.18.3
+          npx playwright install --with-deps chromium
+          xvfb-run -a node scripts/messenger-browser-smoke.mjs extension
+  bundle:
+    needs: windows
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: callbridge_ci
+          MYSQL_USER: cb_test
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 779cd735a5a7292cc69c4859c1e9bba82615d816
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, pdo_mysql, sodium
+          coverage: none
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-pilot-exe
+          path: ${{ runner.temp }}/cb-input
+      - name: Build and verify Android pilot APK and widget
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p "$RUNNER_TEMP/cb-input/widget"
+          gradle -p android assembleDebug
+          for entry in manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png; do
+            git show "$SOURCE_SHA:extension/$entry" > "$RUNNER_TEMP/cb-input/widget/$entry"
+          done
+          (cd "$RUNNER_TEMP/cb-input/widget" && zip -X -q ../widget.zip manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png)
+          apk="$PWD/android/app/build/outputs/apk/debug/app-debug.apk"
+          tools="$ANDROID_HOME/build-tools"
+          aapt="$(find "$tools" -name aapt -type f | sort -V | tail -1)"
+          "$(dirname "$aapt")/apksigner" verify --verbose --print-certs "$apk"
+          php scripts/prepare-pilot-release.php "$SOURCE_SHA" "$RUNNER_TEMP/cb-input/CallBridge-Setup-0.57.0-x64.exe" "$apk" "$RUNNER_TEMP/cb-input/widget.zip" "$aapt" "$RUNNER_TEMP/cb-candidate"
+          (cd "$RUNNER_TEMP/cb-candidate" && sha256sum windows.zip android.zip widget.zip candidate.json > SHA256SUMS)
+      - name: Upload candidate for verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-pilot-057-candidate
+          path: ${{ runner.temp }}/cb-candidate/
+          if-no-files-found: error
+      - name: Verify licensing and download integration
+        env:
+          CB_INTEGRATION_TEST: '1'
+          CB_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=callbridge_ci;charset=utf8mb4
+          CB_DB_USER: cb_test
+          CB_DB_PASSWORD: ci-only-password
+          MYSQL_PWD: ci-only-password
+          CB_TEST_APPROVED_ARCHIVES_DIR: ${{ runner.temp }}/cb-candidate
+        run: |
+          php licensing/bin/check-owner-price.php
+          php licensing/tests/pilot-release.php
+          mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
+          php -r '$records = json_decode(file_get_contents($argv[1]), true, 8, JSON_THROW_ON_ERROR); file_put_contents("licensing/src/PilotArtifacts.php", "<?php\nfinal class PilotArtifacts { public const APPROVED = ".var_export($records, true)."; }\n");' "$RUNNER_TEMP/cb-candidate/candidate.json"
+          php licensing/tests/mysql-integration.php
