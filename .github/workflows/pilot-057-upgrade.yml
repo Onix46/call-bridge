@@ -1,0 +1,37 @@
+name: Call Bridge Windows upgrade verification
+on:
+  push:
+    branches: [build/pilot-057]
+    paths: [.github/workflows/pilot-057-upgrade.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6cf0807c6446c109cb59d0b07ad3096d3cc87fd0
+          persist-credentials: false
+      - name: Verify the original installers and update from v0.56.4
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archives = @(
+            @{ Id = 15753760422; Version = '0.56.4'; Digest = '9ae0ef4d5ee721f6091b4d1af9001d7243e223690a86417fab2653d16550156d' },
+            @{ Id = 15922078025; Version = '0.57.0'; Digest = '0e6dea9d6cd7945450cbd1c8e54cca9fa4a1b85acb47f43ed980c3403dd17d20' }
+          )
+          $installers = foreach ($archive in $archives) {
+            $zip = Join-Path $env:RUNNER_TEMP "$($archive.Version).zip"
+            gh api "repos/Onix46/call-bridge/actions/artifacts/$($archive.Id)/zip" > $zip
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $archive.Digest) {
+              throw "GitHub archive verification failed for $($archive.Version)"
+            }
+            $folder = Join-Path $env:RUNNER_TEMP $archive.Version
+            Expand-Archive -LiteralPath $zip -DestinationPath $folder
+            Join-Path $folder "CallBridge-Setup-$($archive.Version)-x64.exe"
+          }
+          ./windows/Test-Installer.ps1 -Installer $installers[1] -PreviousInstaller $installers[0]
