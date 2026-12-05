@@ -149,6 +149,12 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
  }
  const {widget,messages} = await connect(seatToken);
  const extra = await connect(extraSeatToken);
+ const chatText='Private installation chat';
+ const chatRequest=randomUUID();
+ widget.send(JSON.stringify({type:'chat-send',to:extraSeat.id,text:chatText,requestId:chatRequest}));
+ const storedChat=await waitFor(()=>extra.messages.find(message=>message.type==='chat-message'),'private chat');
+ extra.widget.send(JSON.stringify({type:'chat-receipt',ids:[storedChat.message.id],read:true}));
+ await waitFor(()=>messages.find(message=>message.type==='chat-receipts'&&message.receipts.some(receipt=>receipt.readAt)),'private chat receipt');
  async function assertReadiness(connectedPhones,routeReady,testConfirmed) {
   const state = await result('/setup-status');
   assert.equal(state.connectedSeats,2);
@@ -214,6 +220,17 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
  assert.equal(activeLicense.installation,nextInstallation);
  assert.equal(await readFile(configPath,'utf8'),previousConfig);
  const reconnected = await connect(seatToken);
+ const snapshot=await waitFor(()=>reconnected.messages.find(message=>message.type==='chat-history'),'new account history');
+ assert.deepEqual(snapshot.messages,[]);
+ const pageRequest=randomUUID();
+ reconnected.widget.send(JSON.stringify({type:'chat-page',peer:extraSeat.id,requestId:pageRequest}));
+ const page=await waitFor(()=>reconnected.messages.find(message=>message.requestId===pageRequest),'new account dialog');
+ assert.deepEqual(page.messages,[]);
+ assert.equal(page.before,null);
+ const oldHistory=JSON.parse(await readFile(join(directory,'chat-data',installation,'messages.json'),'utf8'));
+ assert.equal(oldHistory[0].text,chatText);
+ assert.ok(oldHistory[0].readAt);
+ assert.equal(JSON.stringify(requests).includes(chatText),false);
  assert.deepEqual(await result('/test-call'),{count:1});
  await waitFor(()=>reconnected.messages.some(message=>message.type==='call'),'call after switching accounts');
 });

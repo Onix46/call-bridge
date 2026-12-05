@@ -3,13 +3,16 @@ import {discoveryRecord} from './discovery.mjs';
 import {deviceActivation} from './device-activation.mjs';
 import {setupStatus} from './setup.mjs';
 import {createTransport} from './transport.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
 import {clientDirectory} from './clients.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
 import {createLicenseClient} from './license-client.mjs';
 import {pairingStore} from './pairing.mjs';
+import {cleanChatText,localChatStore,MAX_CHAT_HISTORY,validateChatMessage} from './chat.mjs';
+import {localFileStore,MAX_FILE_BYTES,safeFileName} from './chat-files.mjs';
+import {dirname,join} from 'node:path';
 import {startAdmin} from './admin.mjs';
 import {authenticate,recipients,validate} from './routing.mjs';
 import {onboardingReporter} from './onboarding.mjs';
@@ -22,11 +25,138 @@ const canDeliver=id=>licensing?licensing.valid(id):development;
 const clients = clientDirectory();
 try { await clients.reload(); }
 catch (error) { console.warn(error.message); }
-const sockets=new WebSocketServer({noServer:true,maxPayload:4096});
+const sockets=new WebSocketServer({noServer:true,maxPayload:16384});
+function chatPath(settings){
+ const id=settings?.installation;
+ if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return 'chat-data/unactivated/messages.json';
+ return 'chat-data/'+id+'/messages.json';
+}
+let chatScope=chatPath(storedLicense);
+let chat=localChatStore(chatScope);
+let files=localFileStore(join(dirname(chatPath(storedLicense)),'files'));
+await chat.load().catch(()=>console.warn('Local chat history unavailable; call delivery remains active'));
+let attachmentRecovery;
 const seen=new Map();
 const phonePresence=new Map();
 const testAcks=new WeakMap();
+const fileTransfers=new Set();
+const MAX_CONCURRENT_TRANSFERS=4;
 
+function enabledSeats(){return config.workstations.filter(w=>w.enabled!==false);}
+function enabledSeat(id){return config.workstations.some(w=>w.id===id&&w.enabled!==false);}
+function chatPeers(){return enabledSeats().map(({id,name})=>({id,name:name||id}));}
+function isGroup(id){return typeof id==='string'&&id.startsWith('group:');}
+function chatAuthorized(client){
+ return client.readyState===WebSocket.OPEN&&client.workstation&&authenticate(config.workstations,client.deviceToken)?.id===client.workstation&&canDeliver(client.workstation);
+}
+function sendChat(client,payload){
+ if(chatAuthorized(client))
+  client.send(JSON.stringify(payload));
+}
+function publishChat(history,message){
+ if(history!==chat)return;
+ for(const target of sockets.clients){
+  if(!chatAuthorized(target))continue;
+  const seat=target.workstation;
+  if(!message.group&&seat!==message.from&&seat!==message.to)continue;
+  const visible=history.view(message,seat);
+  if(visible)sendChat(target,{type:'chat-message',message:visible});
+ }
+}
+async function chatHistory(client){
+ const history=chat;
+ const revision=history.groupRevision();
+ let messages=[],unread,error=false;
+ try{({messages,unread}=await history.snapshot(client.workstation,config.workstations));}
+ catch{error=true;}
+ if(history!==chat||revision!==history.groupRevision())return;
+ const allowed=new Set(chatPeers().map(w=>w.id));
+ messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
+ const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
+ const visiblePeers=new Set(peers.map(peer=>peer.id));
+ sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),cards:true});
+ if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
+}
+async function chatMessage(client,raw){
+ let data;try{data=JSON.parse(raw);}catch{return;}
+ if(!data||!chatAuthorized(client))return;
+ const requestId=typeof data.requestId==='string'&&/^[a-f0-9-]{36}$/.test(data.requestId)?data.requestId:undefined;
+ const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
+ const history=chat;
+ const peerAllowed=id=>id!==client.workstation&&(isGroup(id)?history.hasGroup(id,client.workstation):enabledSeat(id));
+ if(data.type==='chat-task-create'||data.type==='chat-task-update'){
+  if(!requestId)return;
+  const authorized=()=>history===chat&&chatAuthorized(client);
+  try{
+   const task=data.type==='chat-task-create'?
+    await history.createTask(data,client.workstation,id=>authorized()&&enabledSeat(id)):
+    await history.changeTask(data,client.workstation,authorized);
+   if(!authorized())return;
+   for(const target of sockets.clients)if(target.workstation===task.from||target.workstation===task.to)sendChat(target,{type:'chat-task',task});
+   sendChat(client,{type:'chat-task-saved',requestId,id:task.id});
+  }catch{reject('Не удалось сохранить поручение. Проверьте поля и текущий статус.');}
+  return;
+ }
+ if(data.type==='chat-group-save'){
+  if(!requestId)return;
+  try{
+   const group=await history.saveGroup(data,client.workstation,id=>history===chat&&chatAuthorized(client)&&enabledSeat(id));
+   if(history!==chat)return;
+   for(const target of sockets.clients)if(group.affected.has(target.workstation)&&chatAuthorized(target))await chatHistory(target);
+   sendChat(client,{type:'chat-group-saved',requestId,id:group.id});
+  }catch{reject('Не удалось сохранить группу. Проверьте название и список коллег.');}
+  return;
+ }
+ if(data.type==='chat-page'){
+  if(!requestId||(data.before!==undefined&&(typeof data.before!=='string'||!/^[a-f0-9-]{36}$/.test(data.before)))){reject('История диалога недоступна');return;}
+  try{
+   await history.load();
+   if(history!==chat||!peerAllowed(data.peer)){reject('История диалога недоступна');return;}
+   const revision=history.groupRevision();
+   const page=await history.page(client.workstation,data.peer,data.before);
+   if(history!==chat||!peerAllowed(data.peer)||isGroup(data.peer)&&revision!==history.groupRevision()){reject('История диалога обновилась');return;}
+   sendChat(client,{type:'chat-page',requestId,...page});
+  }catch{reject('Не удалось загрузить историю диалога');}
+  return;
+ }
+ if(data.type==='chat-receipt'){
+  if(!Array.isArray(data.ids)||!data.ids.length||data.ids.length>MAX_CHAT_HISTORY||data.ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))||typeof data.read!=='boolean')return;
+  try{
+   const changed=await history.receipt(client.workstation,data.ids,data.read,(from,group)=>history===chat&&chatAuthorized(client)&&(group||peerAllowed(from)));
+   if(history!==chat||!chatAuthorized(client))return;
+   const bySender=new Map();
+   for(const message of changed){
+    const {id,from}=message;
+    if(!enabledSeat(from))continue;
+    const visible=history.view(message,from);
+    if(!visible)continue;
+    if(!bySender.has(from))bySender.set(from,[]);
+    const {deliveredAt,readAt,deliveredCount,readCount}=visible;
+    bySender.get(from).push({id,deliveredAt,readAt,deliveredCount,readCount});
+   }
+   for(const target of sockets.clients){
+    const receipts=bySender.get(target.workstation);
+    if(receipts)sendChat(target,{type:'chat-receipts',receipts});
+   }
+  }catch{reject('Не удалось сохранить статус сообщения');}
+  return;
+ }
+ if(data.type!=='chat-send')return;
+ const group=isGroup(data.to);
+ const text=group&&data.card===undefined?cleanChatText(data.text):null;
+ const message=group?(text&&{id:randomUUID(),from:client.workstation,to:data.to,text,time:Date.now()}):validateChatMessage(data,client.workstation,config.workstations);
+ const submissionId=data.submissionId;
+ if(!message||submissionId!==undefined&&(typeof submissionId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(submissionId))){
+  reject('Недопустимый получатель или сообщение');return;
+ }
+ const allowed=()=>history===chat&&chatAuthorized(client)&&peerAllowed(message.to);
+ let saved;
+ try{
+  saved=await history.sendMessage(message,{group,submissionId,allowed,enabled:enabledSeat});
+ }catch{reject('Не удалось сохранить сообщение');return;}
+ if(allowed())sendChat(client,{type:'chat-accepted',requestId,id:saved.message.id});
+ if(!saved.duplicate&&history===chat&&enabledSeat(message.from)&&peerAllowed(message.to))publishChat(history,saved.message);
+}
 function recentlySeenPhones() {
  const cutoff=Date.now()-45*60*1000;
  return config.phones.filter(phone=>phone.enabled!==false&&(phonePresence.get(phone.token)??0)>cutoff);
@@ -85,6 +215,72 @@ function testCall(){
 const pairing=pairingStore();
 const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,res)=>{
  const reply=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
+ if(req.url==='/chat-files'||/^\/chat-files\/[a-f0-9-]{36}$/.test(req.url)){
+  if(!req.socket.encrypted&&!development)return reply(403,{});
+  await attachmentRecovery;
+  const token=req.headers.authorization?.replace(/^Bearer /,'');
+  const seat=authenticate(config.workstations,token);
+  if(!seat||!canDeliver(seat.id))return reply(403,{});
+  const store=files,history=chat;
+  const stillAllowed=()=>store===files&&authenticate(config.workstations,token)?.id===seat.id&&canDeliver(seat.id);
+  if(req.method==='POST'&&req.url==='/chat-files'){
+   let name,to;
+   try{name=decodeURIComponent(req.headers['x-file-name']||'');to=decodeURIComponent(req.headers['x-chat-to']||'');}catch{return reply(400,{});}
+   const group=isGroup(to);
+   if(group){try{await history.load();}catch{return reply(503,{});}}
+   const grant=group?history.groupGrant(to,seat.id):null;
+   const peer=()=>group?Boolean(grant&&grant===history.groupGrant(to,seat.id)):to!==seat.id&&enabledSeat(to);
+   if(!stillAllowed())return reply(403,{});
+   if(!safeFileName(name)||!peer()||req.headers['content-type']!=='application/octet-stream')return reply(400,{});
+   const requestId=req.headers['x-upload-id'];
+   if(requestId!==undefined&&(typeof requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId)))return reply(400,{});
+   if(Number(req.headers['content-length'])>MAX_FILE_BYTES)return reply(413,{});
+   if(fileTransfers.size>=MAX_CONCURRENT_TRANSFERS||fileTransfers.has(seat.id))return reply(429,{error:'Повторите передачу позже'});
+   fileTransfers.add(seat.id);
+   let size=0,parts=[];
+   try{
+    for await(const part of req){size+=part.length;if(size>MAX_FILE_BYTES){reply(413,{});return;}parts.push(part);}
+    if(!size||!stillAllowed()||!peer())return reply(403,{});
+    const bytes=Buffer.concat(parts);
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    if(requestId){
+     const prior=await history.findUpload(seat.id,requestId);
+     if(!stillAllowed()||!peer())return reply(403,{});
+     if(prior){
+      if(prior.to!==to||prior.attachment?.name!==safeFileName(name)||prior.uploadDigest!==digest||group&&!history.groupCanRead(prior,seat.id))return reply(409,{error:'Повторная отправка файла недоступна'});
+      const completed=await store.commit(prior.attachment.id);
+      if(!stillAllowed()||!peer())return reply(403,{});
+      if(completed)publishChat(history,prior);
+      return reply(200,{id:prior.attachment.id,duplicate:true});
+     }
+    }
+    const attachment=await store.save({from:seat.id,to,name,bytes,group,pending:true});
+    if(!stillAllowed()||!peer()){await store.remove(attachment.id);return reply(403,{});}
+    let message={id:randomUUID(),from:seat.id,to,text:'',time:Date.now(),attachment,...(requestId?{uploadRequestId:requestId,uploadDigest:digest}:{})};
+    try{message=group?await history.appendGroup(message,()=>stillAllowed()&&peer(),enabledSeat):await history.append(message);}catch(error){await store.remove(attachment.id);throw error;}
+    await store.commit(attachment.id);
+    if(!stillAllowed()||!peer())return reply(403,{});
+    publishChat(history,message);
+    return reply(201,{id:attachment.id});
+   }catch{if(!res.destroyed&&!res.headersSent)return reply(400,{error:'Не удалось сохранить файл'});}
+   finally{fileTransfers.delete(seat.id);}
+  }
+  if(req.method==='GET'&&req.url!=='/chat-files'){
+   try{
+    const id=req.url.slice('/chat-files/'.length);
+    let groupMessage;
+    const result=await store.get(id,seat.id,async()=>{
+     groupMessage=await history.groupAttachment(id,seat.id);
+     return stillAllowed()&&groupMessage;
+    });
+    if(!result||!stillAllowed())return reply(404,{});
+    if(result.meta.group?!history.groupCanRead(groupMessage,seat.id):!enabledSeat(result.meta.from===seat.id?result.meta.to:result.meta.from))return reply(404,{});
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length,'Content-Disposition':'attachment; filename="attachment"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
+    return res.end(result.bytes);
+   }catch{return reply(404,{});}
+  }
+  return reply(405,{});
+ }
  if(req.method==='GET'&&req.url==='/health'){
  if(!req.socket.encrypted)return reply(404,{});
  return reply(200,{service:'call-bridge',version:1});
@@ -122,6 +318,7 @@ server.on('upgrade',(req,socket,head)=>{
  c.on('message',async raw=>{
  if(c.workstation){
   const message=raw.toString();
+  if(message.startsWith('{')){await chatMessage(c,message);return;}
   if(message==='ping'){c.send(JSON.stringify({type:'pong'}));return;}
   const ack=testAcks.get(c);
   if(ack&&ack.expires>Date.now()&&message==='received:'+ack.id&&canDeliver(c.workstation)){
@@ -132,10 +329,12 @@ server.on('upgrade',(req,socket,head)=>{
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
  c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clients.fields()}));
+ await chatHistory(c);
  onboarding?.mark('widget');reportRoute();
  });
  });
 });
+const gatewayStarted=new Promise(resolve=>server.once('listening',resolve));
 server.listen(8765,bind,()=>{
  console.log('Local gateway port 8765: '+(secure?'TLS':'HTTP isolated test only'));
  if(secure&&process.env.CALL_BRIDGE_DISCOVERY==='1'){
@@ -149,6 +348,9 @@ let deviceFlow=null;
 
 function signOut() {
  clearActivation();
+  chatScope=chatPath(null);
+  chat=localChatStore(chatScope);
+ files=localFileStore(join(dirname(chatPath(null)),'files'));
  onboarding?.stop();
  licensing=null;
  onboarding=null;
@@ -162,6 +364,9 @@ function signOut() {
 function installLicense(settings){
  const next=createLicenseClient(settings);
  saveActivation(settings);
+  chatScope=chatPath(settings);
+  chat=localChatStore(chatScope);
+ files=localFileStore(join(dirname(chatPath(settings)),'files'));
  licensing=next;
  onboarding=onboardingReporter(settings);
  deviceFlow=null;
@@ -169,7 +374,18 @@ function installLicense(settings){
  reportSetup();
  return {activated:true};
 }
-startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of sockets.clients){if(c.workstation&&!authenticate(config.workstations,c.deviceToken)){c.terminate();}}for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);reportSetup();},clients,pairing,{
+const admin=startAdmin(()=>config,next=>{
+ const priorPeers=JSON.stringify(chatPeers());
+ pairing.invalidate();
+ config=next;
+ const peersChanged=priorPeers!==JSON.stringify(chatPeers());
+ for(const c of sockets.clients){
+  if(c.workstation&&!authenticate(config.workstations,c.deviceToken))c.terminate();
+  else if(peersChanged&&chatAuthorized(c))void chatHistory(c);
+ }
+ for(const token of phonePresence.keys())if(!authenticate(config.phones,token))phonePresence.delete(token);
+ reportSetup();
+},clients,pairing,{
  setup:()=>{
   const phones=recentlySeenPhones();
   const workstations=activeWorkstations();
@@ -203,6 +419,11 @@ startAdmin(()=>config,next=>{pairing.invalidate();config=next;for(const c of soc
  }
 });
 
+const startupHistory=chat,startupFiles=files;
+attachmentRecovery=Promise.all([gatewayStarted,new Promise(resolve=>admin.once('listening',resolve))])
+ .then(()=>startupFiles.recover(()=>startupHistory.attachmentIds()))
+ .catch(()=>console.warn('Interrupted chat attachments could not be recovered'));
+
 setInterval(()=>{if(!licensing)return;for(const c of sockets.clients)if(c.workstation)licensing.renew(c.workstation).then(ok=>{if(!ok)c.close(1008,'License unavailable');});},60000).unref();
 
 reportSetup();
@@ -215,3 +436,4 @@ setInterval(()=>{
   client.ping();
  }
 },30000).unref();
+

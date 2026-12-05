@@ -1,14 +1,27 @@
 name: Prototype checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review]
+concurrency:
+  group: prototype-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   gateway:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
         working-directory: local-server
       - run: node --test --test-concurrency=1 local-server/*.test.mjs
         env:
@@ -19,13 +32,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - run: node --test extension/*.test.mjs scripts/crx3.test.mjs
       - run: |
           mkdir widget-package
-          cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/icon.png widget-package/
+          cp extension/manifest.json extension/popup.html extension/popup.css extension/popup.js extension/worker.js extension/widget.mjs extension/chat-read.mjs extension/icon.png widget-package/
       - uses: actions/upload-artifact@v4
         with:
           name: call-bridge-widget
@@ -45,6 +60,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -62,6 +79,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: find licensing -name '*.php' -print0 | xargs -0 -n1 php -l
 
       - run: php licensing/tests/totp.php
@@ -93,6 +112,8 @@ jobs:
       CB_DB_PASSWORD: ci-only-password
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -103,3 +124,4 @@ jobs:
           MYSQL_PWD: ci-only-password
         run: mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
       - run: php licensing/tests/mysql-integration.php
+
