@@ -1,0 +1,25 @@
+name: Verify 0.59.0 website content
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/pilot-059-site-check.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c448dfad9ba366421bf4cde2da18b4e57e3fb647
+          persist-credentials: false
+      - run: |
+          php -l licensing/public/site.php
+          php -l licensing/src/client-pilot-page.php
+          php -r '$_SERVER["HTTPS"]="on"; $_SERVER["REQUEST_METHOD"]="GET"; $_SERVER["REQUEST_URI"]="/"; require "licensing/public/site.php";' > /tmp/cb-home.html
+          grep -Fq 'Доступно в пилотной версии 0.59.0' /tmp/cb-home.html
+          grep -Fq 'Как увидеть уведомления MAX и VK?' /tmp/cb-home.html
+          grep -Fq '299 ₽ за рабочее место в месяц' /tmp/cb-home.html
+          ! grep -Fiq 'В ПЛАНЕ' /tmp/cb-home.html
+          php licensing/tests/client-pilot-config.php
