@@ -50,7 +50,15 @@ function onboardingView(array $status, bool $verified, bool $active): string {
    $html .= '<p>Для начала настройки нужна действующая подписка.</p><p><a href="/account/billing">Проверить подписку</a></p>';
   } else {
    [$label, $hint] = $steps[$next];
-   $html .= '<h3>'.h($label).'</h3><p>'.h($hint).'</p>';
+   [$device, $instructions] = match ($next) {
+    'server', 'login' => ['На компьютере со шлюзом', 'windows'],
+    'workstation' => ['На компьютере со шлюзом', 'widget'],
+    'widget' => ['На рабочем компьютере', 'widget'],
+    'android' => ['На телефоне Android', 'android'],
+    'phone' => ['На компьютере со шлюзом и телефоне Android', 'android'],
+    'route', 'test' => ['На компьютере со шлюзом', 'first-call'],
+   };
+   $html .= '<h3>'.h($label).'</h3><p><strong>'.h($device).'</strong><br>'.h($hint).'</p>';
    $package = ['server'=>'windows', 'widget'=>'widget', 'android'=>'android'][$next] ?? null;
    if ($package) {
     $packages = new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
@@ -58,6 +66,7 @@ function onboardingView(array $status, bool $verified, bool $active): string {
      ? '<p>'.pilotDownloadButton($package).'</p>'
      : '<p class="notice">Файл для скачивания пока недоступен.</p>';
    }
+   $html .= '<p><a href="/account/start#'.h($instructions).'">Инструкция к этому шагу</a></p>';
   }
  }
  if ($active && $verified) {
