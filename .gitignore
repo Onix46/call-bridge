@@ -23,3 +23,22 @@ onboarding-*.json.tmp
 
 chat-data/
 chat-messages.json*
+
+# Local secrets, certificate stores and databases
+.env
+.env.*
+!.env.example
+!.env.sample
+*.p12
+*.pfx
+*.keystore
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.log

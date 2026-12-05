@@ -1,11 +1,15 @@
 name: Licensing deployment package
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
