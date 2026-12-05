@@ -1,0 +1,82 @@
+name: Verify the Call Bridge pilot release
+on:
+  push:
+    branches: [build/pilot-057]
+    paths: [.github/workflows/pilot-057-verify.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root
+          MYSQL_DATABASE: callbridge_ci
+          MYSQL_USER: cb_test
+          MYSQL_PASSWORD: ci-only-password
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 08e129ed4fbe03f5e74be5f10ccb15f1154a7e46
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, pdo_mysql, sodium
+          coverage: none
+      - name: Verify the publication commit and exact pilot artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "08e129ed4fbe03f5e74be5f10ccb15f1154a7e46"
+          git diff --exit-code 6cf0807c6446c109cb59d0b07ad3096d3cc87fd0 HEAD -- android windows extension local-server
+          mkdir -p "$RUNNER_TEMP/cb-candidate/widget-files"
+          cd "$RUNNER_TEMP/cb-candidate"
+          gh api repos/Onix46/call-bridge/actions/artifacts/15922223419/zip > bundle.zip
+          echo '8ee528338caac075ec2e5f79706f82e50eaeaefdc99d75d92864c04136f37933  bundle.zip' | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          unzip -q widget.zip -d widget-files
+          for entry in manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png; do
+            cmp "widget-files/$entry" "$GITHUB_WORKSPACE/extension/$entry"
+          done
+      - name: Verify atomic import, registration, licensing and client downloads
+        env:
+          CB_INTEGRATION_TEST: '1'
+          CB_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=callbridge_ci;charset=utf8mb4
+          CB_DB_USER: cb_test
+          CB_DB_PASSWORD: ci-only-password
+          MYSQL_PWD: ci-only-password
+          CB_TEST_APPROVED_ARCHIVES_DIR: ${{ runner.temp }}/cb-candidate
+        run: |
+          find licensing -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null
+          bash -n deploy/reg-sync.sh && bash -n deploy/reg-publish.sh
+          grep -F '299 ₽' licensing/public/site.php >/dev/null
+          php licensing/bin/check-owner-price.php
+          php licensing/tests/pilot-release.php
+          php licensing/bin/import-pilot-release.php 6cf0807c6446c109cb59d0b07ad3096d3cc87fd0 "$RUNNER_TEMP/cb-private-catalog" "$CB_TEST_APPROVED_ARCHIVES_DIR/windows.zip" "$CB_TEST_APPROVED_ARCHIVES_DIR/android.zip" "$CB_TEST_APPROVED_ARCHIVES_DIR/widget.zip"
+          mysql -h 127.0.0.1 -u cb_test callbridge_ci < licensing/schema.sql
+          php licensing/tests/mysql-integration.php
+      - name: Verify onboarding protocol and messenger in Chromium
+        if: ${{ !cancelled() }}
+        env:
+          CALL_BRIDGE_UNSAFE_TEST_ONLY: '1'
+          CB_TEST_OPENSSL: '1'
+        run: |
+          npm ci --no-audit --no-fund --prefix local-server
+          node --test --test-concurrency=1 local-server/*.test.mjs
+          node --test extension/*.test.mjs scripts/crx3.test.mjs
+          npm install --no-save --package-lock=false @playwright/test@1.57.0 ws@8.18.3
+          npx playwright install --with-deps chromium
+          xvfb-run -a node scripts/messenger-browser-smoke.mjs "$RUNNER_TEMP/cb-candidate/widget-files"
