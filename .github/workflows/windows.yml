@@ -1,24 +1,18 @@
 name: Windows prototype package
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   package:
-    runs-on: [self-hosted, windows, x64, callbridge-build]
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-latest
     env:
       PSExecutionPolicyPreference: RemoteSigned
     defaults:
       run:
         shell: powershell
     steps:
-      - name: Check Windows runner prerequisites
-        shell: cmd
-        run: |
-          git --version || (echo Git is required on the runner PATH. & exit /b 1)
-          pwsh --version || (echo PowerShell 7 is required on the runner PATH. & exit /b 1)
-          if not exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
-            echo Install Inno Setup 6 in its default location before starting the workflow.
-            exit /b 1
-          )
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -36,7 +30,11 @@ jobs:
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Install Inno Setup 6 on the Windows runner before starting this workflow.' }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found after installation.' }
           ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
       - name: Upload Windows installer candidate
         uses: actions/upload-artifact@v4
