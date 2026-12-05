@@ -264,7 +264,7 @@ async function testBrowser(peer) {
  const callForm=call.locator('#callTaskForm');
  await expect(callForm.getByLabel('Исполнитель')).toHaveValue(workstation.id);
  await callForm.getByLabel('Название').fill('Перезвонить клиенту');
- await callForm.getByLabel('Срок').fill('2037-01-08T12:00');
+ await callForm.getByLabel('Срок',{exact:true}).fill('2037-01-08T12:00');
  await callForm.getByRole('switch').check();
  await callForm.getByRole('button',{name:'Создать',exact:true}).click();
  await expect(call.locator('#callActionStatus')).toHaveText('Поручение сохранено.');
