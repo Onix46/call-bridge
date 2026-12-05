@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f2780006e0422fa0cf0834baa12322d470041cea
+          ref: e4a9a82f411f69cdb3acb3f412742ac9f7cea6e7
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -23,11 +23,12 @@ jobs:
           gradle-version: '8.9'
       - name: Assemble and verify APK metadata
         run: |
-          test "$(git rev-parse HEAD)" = "f2780006e0422fa0cf0834baa12322d470041cea"
+          test "$(git rev-parse HEAD)" = "e4a9a82f411f69cdb3acb3f412742ac9f7cea6e7"
           gradle -p android assembleDebug
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
-          "$aapt" dump badging "$apk" | grep -F "package: name='ru.callbridge.app' versionCode='10' versionName='0.52.3'"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/cb-android-badging.txt"
+          grep -F "package: name='ru.callbridge.app' versionCode='10' versionName='0.52.3'" "$RUNNER_TEMP/cb-android-badging.txt"
           "$(dirname "$aapt")/apksigner" verify "$apk"
           mkdir -p candidate
           cp "$apk" candidate/CallBridge-Android-0.52.3-debug.apk
