@@ -73,8 +73,11 @@ jobs:
           fi
           adb shell input keyevent KEYCODE_HOME
           adb shell locksettings set-pin 1264
+          adb shell dumpsys package "$package" | grep -F "stopped=false notLaunched=false"
+          # Allow PackageManager to persist the first launch before rebooting.
+          sleep 20
           before="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
-          adb reboot
+          adb shell svc power reboot || true
           for attempt in {1..60}; do
             after="$(adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)"
             ready="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
