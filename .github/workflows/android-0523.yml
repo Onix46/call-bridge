@@ -1,0 +1,39 @@
+name: Build Call Bridge Android 0.52.3
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/android-0523.yml]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f2780006e0422fa0cf0834baa12322d470041cea
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Assemble and verify APK metadata
+        run: |
+          test "$(git rev-parse HEAD)" = "f2780006e0422fa0cf0834baa12322d470041cea"
+          gradle -p android assembleDebug
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep -F "package: name='ru.callbridge.app' versionCode='10' versionName='0.52.3'"
+          "$(dirname "$aapt")/apksigner" verify "$apk"
+          mkdir -p candidate
+          cp "$apk" candidate/CallBridge-Android-0.52.3-debug.apk
+          (cd candidate && sha256sum CallBridge-Android-0.52.3-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-android-0523-candidate
+          path: candidate/
+          if-no-files-found: error
