@@ -1,0 +1,23 @@
+name: Verify call controls in Chromium
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/call-controls-browser.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8a02de3c7ffd82b12e887e01724165bc68e6bf59
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci --no-audit --no-fund --prefix local-server
+      - run: npm install --no-save --no-audit --no-fund @playwright/test@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - run: xvfb-run -a node scripts/messenger-browser-smoke.mjs extension
