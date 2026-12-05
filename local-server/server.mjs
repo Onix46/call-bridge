@@ -63,6 +63,30 @@ const liveCalls=callControl({
   for(const seat of sockets.clients)if(callSeatAllowed(seat,phone))sendChat(seat,{type:'call-state',call});
  }
 });
+const channelReports=new Map();
+const channelExpiry=45*60*1000;
+function publishChannels(){
+ const cutoff=Date.now()-channelExpiry;
+ for(const [id,report] of channelReports){
+  if(report.time<=cutoff||authenticate(config.phones,report.token)?.id!==id)channelReports.delete(id);
+ }
+ for(const seat of sockets.clients){
+  if(!chatAuthorized(seat))continue;
+  const previous=seat.channelState;
+  let next=null;
+  for(const [id,{channels}] of channelReports){
+   if(!recipients(config,id).includes(seat.workstation))continue;
+   next??={max:0,vk:0};
+   next.max=Math.min(99,next.max+channels.max);
+   next.vk=Math.min(99,next.vk+channels.vk);
+  }
+  if(JSON.stringify(previous??null)===JSON.stringify(next))continue;
+  seat.channelState=next;
+  sendChat(seat,{type:'channel-notifications',channels:next,initial:previous===undefined});
+ }
+}
+const channelTimer=setInterval(publishChannels,30000);
+channelTimer.unref();
 const callExpiry=setInterval(()=>liveCalls.sweep(),1000);
 callExpiry.unref();
 
@@ -372,7 +396,25 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  if(req.url!=='/call'&&!req.socket.encrypted&&!development)return reply(403,{});
  const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
  if(!source)return reply(401,{});
- if(req.url==='/phone-presence'){markPhone(source);return reply(200,{ok:true});}
+ if(req.url==='/phone-presence'){
+  try{
+   let raw='';
+   for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>256)return reply(413,{});}
+   if(authenticate(config.phones,source.token)?.id!==source.id)return reply(401,{});
+   if(raw){
+    const input=JSON.parse(raw);
+    const channels=input?.channels;
+    if(channels===undefined||channels!==null&&
+      (!Number.isInteger(channels.max)||channels.max<0||channels.max>99||
+       !Number.isInteger(channels.vk)||channels.vk<0||channels.vk>99))return reply(400,{});
+    if(channels===null)channelReports.delete(source.id);
+    else channelReports.set(source.id,{token:source.token,time:Date.now(),channels:{max:channels.max,vk:channels.vk}});
+    publishChannels();
+   }
+   markPhone(source);
+   return reply(200,{ok:true});
+  }catch{return reply(400,{});}
+ }
  try{
  let raw='';for await(const part of req){raw+=part;if(raw.length>4096)return reply(413,{});}
  const p=JSON.parse(raw);
@@ -420,6 +462,8 @@ server.on('upgrade',(req,socket,head)=>{
  c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clientFields()}));
  const activeCalls=liveCalls.forSeat(c);
  if(activeCalls.length)sendChat(c,{type:'call-states',calls:activeCalls});
+ publishChannels();
+ c.channelState??=null;
  await chatHistory(c);
  onboarding?.mark('widget');reportRoute();
  });
@@ -447,6 +491,7 @@ function signOut() {
  onboarding=null;
  deviceFlow=null;
  phonePresence.clear();
+ channelReports.clear();
  liveCalls.clear();
  pairing.invalidate();
  for(const client of sockets.clients)client.terminate();
@@ -460,6 +505,7 @@ function installLicense(settings){
   chat=localChatStore(chatScope);
  files=localFileStore(join(dirname(chatPath(settings)),'files'));
  licensing=next;
+ channelReports.clear();
  liveCalls.clear();
  onboarding=onboardingReporter(settings);
  deviceFlow=null;

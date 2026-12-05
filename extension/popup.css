@@ -112,3 +112,9 @@ body.chat-window{width:auto;min-width:320px}
 .task-checklist label { display: flex; align-items: baseline; gap: 7px; overflow-wrap: anywhere; }
 .task-checklist input { flex: 0 0 auto; width: auto; margin: 0; }
 #quickCallback { margin-top: 10px; }
+
+.external-channels { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.external-channels > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border: 1px solid var(--line); padding: 6px 8px; border-radius: 8px; }
+.external-channels span { font-size: 12px; }
+.external-channels span[data-active=true] { color: #155637; background: #e2f5e9; padding: 2px 6px; border-radius: 6px; }
+.chat-window .external-channels, .mini-window .external-channels { display: none; }

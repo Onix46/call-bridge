@@ -337,7 +337,25 @@ async function testBrowser(peer) {
  await expect(page.locator('.chat-task').filter({hasText:'Перезвонить: '})).toContainText('Напоминание включено');
 
 
-  const other=await connect(colleague);
+  const channelReport=(channels,token=phone.token)=>fetch(origin+'/phone-presence',{
+  method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+  body:JSON.stringify({channels}),signal:AbortSignal.timeout(5000)
+ });
+ assert.equal((await channelReport({max:1,vk:2},workstation.token)).status,401);
+ assert.equal((await channelReport({max:100,vk:2})).status,400);
+ assert.equal((await channelReport({max:1,vk:0})).status,200);
+ await expect(call.locator('#channelMax')).toHaveText('Есть уведомления');
+ await expect(call.locator('#channelVk')).toHaveText('Нет активных уведомлений');
+ await expect(call.getByRole('link',{name:'Открыть MAX'})).toHaveAttribute('href','https://web.max.ru/');
+ await expect.poll(()=>worker.evaluate(async ()=>Boolean((await chrome.notifications.getAll())['channel:max']))).toBe(true);
+ assert.ok(!peer.frames.some(frame=>frame.type==='channel-notifications'));
+ assert.equal((await channelReport({max:0,vk:2})).status,200);
+ await expect(call.locator('#channelVk')).toHaveText('Есть уведомления');
+ await expect(call.locator('#channelMax')).toHaveText('Нет активных уведомлений');
+ assert.equal((await channelReport(null)).status,200);
+ await expect(call.locator('#externalChannels')).toBeHidden();
+ console.log('PASS: Android channel indicators, desktop notice, and workstation route isolation');
+ const other=await connect(colleague);
  assert.equal((await other.frame('chat-history')).notes.text,'');
  console.log('PASS: call actions, callback due time and reminder, private notes, recurring tasks, task and call outcome templates');
 

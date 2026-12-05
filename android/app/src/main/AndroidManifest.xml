@@ -18,6 +18,9 @@
 </activity>
 <activity android:name=".CallActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true"/>
 <receiver android:name=".CallActionReceiver" android:exported="false"/>
+<service android:name=".ChannelNotifications" android:label="Call Bridge · MAX и VK" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+    <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+</service>
 <service android:name=".BridgeInCallService" android:permission="android.permission.BIND_INCALL_SERVICE" android:exported="true">
     <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="true"/>
     <intent-filter><action android:name="android.telecom.InCallService"/></intent-filter>

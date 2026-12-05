@@ -44,6 +44,14 @@ public class PhonePresence extends Worker {
   manager.cancelUniqueWork(IMMEDIATE);
  }
 
+ private static byte[] notificationPayload() throws org.json.JSONException {
+  org.json.JSONObject channels = null;
+  try { channels = ChannelNotifications.snapshot(); }
+  catch (RuntimeException unavailable) {}
+  return new org.json.JSONObject().put("channels", channels==null?org.json.JSONObject.NULL:channels)
+   .toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+ }
+
  @Override public Result doWork() {
   var preferences = getApplicationContext().getSharedPreferences("settings", 0);
   String base = preferences.getString("url", "");
@@ -57,6 +65,11 @@ public class PhonePresence extends Worker {
    connection.setReadTimeout(4000);
    connection.setRequestMethod("POST");
    connection.setRequestProperty("Authorization", "Bearer " + token);
+   byte[] snapshot = notificationPayload();
+   connection.setDoOutput(true);
+   connection.setRequestProperty("Content-Type", "application/json");
+   connection.setFixedLengthStreamingMode(snapshot.length);
+   try (var output = connection.getOutputStream()) { output.write(snapshot); }
    int status = connection.getResponseCode();
    return status >= 500 ? Result.retry() : Result.success();
   } catch (Exception unavailable) {

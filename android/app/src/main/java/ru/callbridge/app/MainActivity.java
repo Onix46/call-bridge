@@ -227,6 +227,22 @@ public class MainActivity extends Activity {
   if(request==REQUEST_CALL_NOTIFICATIONS&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)requestDialer();
   if(request==REQUEST_SIM_ACCOUNT&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)prepareCallNotifications();
  }
+ private void configureChannelNotifications(){
+  new AlertDialog.Builder(this).setTitle("Уведомления MAX и VK")
+   .setMessage("Android запрашивает доступ к уведомлениям устройства. Call Bridge проверяет только наличие активных уведомлений MAX, ВКонтакте и VK Мессенджера и передаёт их количество на локальный шлюз. Текст и имена отправителей не передаются. Сигнал виден рабочим местам, которым направлены звонки этого телефона.")
+   .setPositiveButton("Открыть настройки",(dialog,choice)->{
+    Intent settings=new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+    if(android.os.Build.VERSION.SDK_INT>=30){
+     settings.setAction(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
+     settings.putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,ChannelNotifications.component(this).flattenToString());
+    }
+    try{startActivity(settings);}
+    catch(ActivityNotFoundException unavailable){
+     try{startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}
+     catch(ActivityNotFoundException ignored){message("Откройте настройки Android → Доступ к уведомлениям.");}
+    }
+   }).setNegativeButton("Отмена",null).show();
+ }
  private void requestCallScreening(){
   RoleManager roles=getSystemService(RoleManager.class);
   if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)
@@ -401,6 +417,7 @@ public class MainActivity extends Activity {
   contactsButton=button(settings,"Разрешить доступ к контактам",false,()->
    requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},2));
   text(settings,"Доступ к контактам нужен, чтобы показывать сохранённые в телефоне имена.",14,false);
+  button(settings,"Уведомления MAX и VK",false,this::configureChannelNotifications);
   disconnect=button(settings,"Отключить телефон",false,()->{
    if(busy)return;
    new AlertDialog.Builder(this).setTitle("Отключить телефон?")

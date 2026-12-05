@@ -1118,7 +1118,18 @@ el('chatForm').onsubmit=async event=>{
   }
  }
 };
+async function renderExternalChannels(){
+ const {externalChannels}=await chrome.storage.session.get('externalChannels');
+ el('externalChannels').hidden=!externalChannels;
+ for(const [id,count] of [['channelMax',externalChannels?.max],['channelVk',externalChannels?.vk]]){
+  const badge=el(id);
+  badge.textContent=count?'Есть уведомления':'Нет активных уведомлений';
+  badge.dataset.active=String(Boolean(count));
+ }
+}
+renderExternalChannels().catch(()=>{});
 chrome.storage.onChanged.addListener((changes,area)=>{
+ if(area==='session'&&changes.externalChannels)renderExternalChannels().catch(()=>{});
  if(area==='session'&&changes.clientFields)renderDisplaySettings().catch(()=>{});
  if(area==='session'&&dialog&&changes.chatReceipts){
   for(const receipt of changes.chatReceipts.newValue??[])dialog.receipts.set(receipt.id,receipt);

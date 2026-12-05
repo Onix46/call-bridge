@@ -70,6 +70,23 @@ async function connect(){
  if(socket!==ws||generation!==epoch)return;
  let m;try{m=JSON.parse(e.data);}catch{return;}
  if(m.type==='ready'){ready=true;authenticatedSocket=ws;clearTimeout(deadline);await chrome.storage.session.set({connected:true,connectionProblem:'',clientFields:Array.isArray(m.fields)?m.fields:null,callStates:[]});return;}
+ if(ready&&m.type==='channel-notifications'){
+  const previous=(await chrome.storage.session.get('externalChannels')).externalChannels;
+  if(socket!==ws||generation!==epoch)return;
+  const next=m.channels??null;
+  await chrome.storage.session.set({externalChannels:next});
+  for(const [id,name] of [['max','MAX'],['vk','VK']]){
+   const count=next?.[id]??0;
+   if(!count){
+    await chrome.notifications.clear('channel:'+id).catch(()=>{});
+   }else if(!m.initial&&count>(previous?.[id]??0)){
+    await chrome.notifications.create('channel:'+id,{
+     type:'basic',iconUrl:'icon.png',title:'Call Bridge · '+name,message:'На рабочем телефоне появились уведомления.'
+    }).catch(()=>{});
+   }
+  }
+  return;
+ }
  if(ready&&m.type==='call-states'&&Array.isArray(m.calls)){
   await chrome.storage.session.set({callStates:m.calls.slice(-40)});
   return;
@@ -200,7 +217,7 @@ async function connect(){
  socket=null;
  enqueue(async()=>{
   if(generation!==epoch||socket)return;
-  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,chatTemplates:null,chatWorkflows:false,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
+  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,chatTemplates:null,chatWorkflows:false,externalChannels:null,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
  });
  };
  }catch{if(generation===epoch)await chrome.storage.session.set({connected:false,connectionProblem:'transport'});}
@@ -209,6 +226,10 @@ async function connect(){
 async function clearNotifications(){const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).map(id=>chrome.notifications.clear(id)));}
 chrome.notifications.onClicked.addListener(id=>{
  chrome.notifications.clear(id).catch(()=>{});
+ if(id==='channel:max'||id==='channel:vk'){
+  chrome.tabs.create({url:id==='channel:max'?'https://web.max.ru/':'https://vk.ru/im'}).catch(()=>{});
+  return;
+ }
  if(id.startsWith('chat:')){
   enqueue(async()=>{
    if(id.startsWith('chat:reminder:')||id.startsWith('chat:task:'))await chrome.storage.session.set({chatPanelRequest:{id:crypto.randomUUID(),panel:'tasks'}});
