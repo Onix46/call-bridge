@@ -1,6 +1,8 @@
 name: Windows prototype package
 on:
   workflow_dispatch:
+  push:
+    branches: [build/windows]
 permissions:
   contents: read
 jobs:
@@ -38,12 +40,6 @@ jobs:
           }
           if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found after installation.' }
           ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
-      - name: Upload Windows installer candidate
-        uses: actions/upload-artifact@v4
-        with:
-          name: call-bridge-windows-x64-candidate
-          path: windows/output/*.exe
-          if-no-files-found: error
       - name: Check network preparation script syntax
         shell: pwsh
         run: |
@@ -94,3 +90,9 @@ jobs:
           $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
           if ($setup.Count -ne 1) { throw 'Expected one installer' }
           ./windows/Test-Installer.ps1 -Installer $setup[0].FullName
+      - name: Upload Windows installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-windows-x64-candidate
+          path: windows/output/*.exe
+          if-no-files-found: error
