@@ -243,8 +243,16 @@ async function workspaceRequest(type,fields){
  if(!result?.ok)throw Error(result?.error||'Связь со шлюзом потеряна.');
  return result;
 }
+function setTaskRepeatAvailable(fields,available){
+ const select=el(fields.repeat);
+ select.disabled=!available;
+ select.hidden=!available;
+ select.labels[0].hidden=!available;
+ el(fields.due).required=el(fields.remind).checked||(available&&Boolean(select.value));
+}
 function taskTiming(fields){
- const due=el(fields.due).value,remind=el(fields.remind).checked,interval=el(fields.repeat).value;
+ const due=el(fields.due).value,remind=el(fields.remind).checked;
+ const repeat=el(fields.repeat),interval=repeat.disabled?'':repeat.value;
  const dueAt=due?new Date(due).getTime():null;
  if((remind||interval)&&(!dueAt||dueAt<=Date.now()))throw Error('Выберите будущую дату и время первого срока.');
  return {due:due.slice(0,10),dueAt,remind,...(interval?{repeat:{interval,start:due,zone:Intl.DateTimeFormat().resolvedOptions().timeZone}}:{})};
@@ -486,6 +494,7 @@ async function render(){
  const container=el('calls'),states=new Map(callStates.map(state=>[state.id,state]));
  for(const form of [callForm,outcomeForm])if(container.contains(form))container.after(form);
  el('saveCallTaskTemplate').hidden=!Array.isArray(chatTemplates);
+ setTaskRepeatAvailable(taskFields.call,Array.isArray(chatTemplates));
  renderTemplates('callTaskTemplates',chatTemplates,'task',item=>useTaskTemplate(item,taskFields.call),callStatus);
  renderTemplates('callOutcomeTemplates',chatTemplates,'outcome',insertOutcomeTemplate,outcomeStatus);
  el('empty').hidden=calls.length>0;
@@ -651,6 +660,7 @@ function showTasks(tasks,self,peers,scope,ready,templates){
  assignee.value=colleagues.some(peer=>peer.id===previous)?previous:self;
  el('taskComposer').hidden=!colleagues.length;
  el('saveTaskTemplate').hidden=!Array.isArray(templates);
+ setTaskRepeatAvailable(taskFields.chat,Array.isArray(templates));
  renderTemplates('taskTemplates',templates,'task',item=>useTaskTemplate(item,taskFields.chat),taskStatus);
  const currentDate=dateInput(new Date());
  const showToday=el('tasksToday').checked;
