@@ -403,13 +403,16 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
    if(authenticate(config.phones,source.token)?.id!==source.id)return reply(401,{});
    if(raw){
     const input=JSON.parse(raw);
-    const channels=input?.channels;
-    if(channels===undefined||channels!==null&&
-      (!Number.isInteger(channels.max)||channels.max<0||channels.max>99||
-       !Number.isInteger(channels.vk)||channels.vk<0||channels.vk>99))return reply(400,{});
-    if(channels===null)channelReports.delete(source.id);
-    else channelReports.set(source.id,{token:source.token,time:Date.now(),channels:{max:channels.max,vk:channels.vk}});
-    publishChannels();
+    if(!input||typeof input!=='object'||Array.isArray(input))return reply(400,{});
+    const {channels}=input;
+    if(channels!==undefined){
+     if(channels!==null&&
+       (!Number.isInteger(channels.max)||channels.max<0||channels.max>99||
+        !Number.isInteger(channels.vk)||channels.vk<0||channels.vk>99))return reply(400,{});
+     if(channels===null)channelReports.delete(source.id);
+     else channelReports.set(source.id,{token:source.token,time:Date.now(),channels:{max:channels.max,vk:channels.vk}});
+     publishChannels();
+    }
    }
    markPhone(source);
    return reply(200,{ok:true});

@@ -92,7 +92,7 @@ el('useInvite').onclick=()=>pair(true);
 el('save').onclick=()=>pair(false);
 el('probe').onclick=async()=>{el('probe').disabled=true;try{const g=parseGateway(el('address').value);if(!g.pair.startsWith('https:'))throw Error();if(!await chrome.permissions.request({origins:[g.permission]}))throw Error();await probeGateway(el('address').value);msg('Сервер доступен, HTTPS проверен.');}catch{msg('Не удалось проверить сервер. Проверьте адрес, сеть и сертификат.');}finally{el('probe').disabled=false;}};
 el('disconnect').onclick=async()=>{if(!confirm('Отключить рабочее место? Для повторного подключения нужно новое приглашение.'))return;await chrome.storage.local.remove(['address','token','callDisplay']);await chrome.storage.session.remove(['connected','connectionProblem','calls','clientFields']);editing=false;el('calls').replaceChildren();msg('Рабочее место отключено.');await screen();};
-el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).filter(id=>!id.startsWith('chat:')).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
+el('clear').onclick=async()=>{await chrome.storage.session.remove('calls');const active=await chrome.notifications.getAll();await Promise.all(Object.keys(active).filter(id=>!id.startsWith('chat:')&&!id.startsWith('channel:')).map(id=>chrome.notifications.clear(id)));await chrome.action.setBadgeText({text:''});await render();};
 function callField({id,label,value}){
  const isNumber=id==='phone';
  const row=node('div',undefined,'call-field');
