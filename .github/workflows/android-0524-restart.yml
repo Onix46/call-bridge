@@ -5,40 +5,23 @@ on:
     paths: [.github/workflows/android-0524-restart.yml]
 permissions:
   contents: read
+  actions: read
 jobs:
   package:
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: a8d244e6dd987d6f434f20c0bc437b305e6e5905
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Assemble and verify APK metadata
-        run: |
-          test "$(git rev-parse HEAD)" = "a8d244e6dd987d6f434f20c0bc437b305e6e5905"
-          gradle -p android assembleDebug
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
-          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/cb-android-badging.txt"
-          grep -F "package: name='ru.callbridge.app' versionCode='11' versionName='0.52.4'" "$RUNNER_TEMP/cb-android-badging.txt"
-          "$(dirname "$aapt")/apksigner" verify "$apk"
-          mkdir -p candidate
-          cp "$apk" candidate/CallBridge-Android-0.52.4-debug.apk
-          (cd candidate && sha256sum CallBridge-Android-0.52.4-debug.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: call-bridge-android-0524-candidate
-          path: candidate/
-          if-no-files-found: error
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 47535644479
+      - name: Verify the exact APK under test
+        working-directory: candidate
+        run: |
+          echo '4d22a71bbe57f033625b8a2f1af7d111940d71e43a44ff50e0a623b9e371bafe  CallBridge-Android-0.52.4-debug.apk' | sha256sum -c
       - name: Prepare isolated Android reboot check
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,11 +31,48 @@ jobs:
           set -euo pipefail
           package=ru.callbridge.app
           adb install candidate/CallBridge-Android-0.52.4-debug.apk
-          adb shell am start -W -n "$package/.MainActivity"
-          adb shell input keyevent KEYCODE_HOME
           test_token="$(printf 'a%.0s' {1..64})"
-          printf '%s\n' "<map><string name=\"url\">https://127.0.0.1:8765</string><string name=\"token\">$test_token</string></map>" |
-            adb shell "run-as $package sh -c 'mkdir -p shared_prefs && cat > shared_prefs/settings.xml'"
+          settings="$(printf '%s\n' '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>' "<map><string name=\"url\">https://127.0.0.1:8765</string><string name=\"token\">$test_token</string></map>")"
+          adb shell "run-as $package mkdir -p shared_prefs"
+          printf '%s\n' "$settings" | adb shell -T "run-as $package sh -c 'cat > shared_prefs/settings.xml'"
+          test "$(adb exec-out run-as "$package" cat shared_prefs/settings.xml)" = "$settings"
+          snapshot="$(mktemp -d)"
+          immediate_id() {
+            local database
+            for database in no_backup/androidx.work.workdb databases/androidx.work.workdb; do
+              rm -f "$snapshot"/work.db*
+              if adb exec-out run-as "$package" cat "$database" > "$snapshot/work.db" 2>/dev/null &&
+                 test -s "$snapshot/work.db"; then
+                adb exec-out run-as "$package" cat "$database-wal" > "$snapshot/work.db-wal" 2>/dev/null || true
+                python3 - "$snapshot/work.db" <<'PY'
+          import sqlite3
+          import sys
+          try:
+              with sqlite3.connect(sys.argv[1]) as db:
+                  row = db.execute("SELECT work_spec_id FROM WorkName WHERE name = 'phone-presence-now'").fetchone()
+                  if row:
+                      print(row[0])
+          except sqlite3.Error:
+              pass
+          PY
+              fi
+            done
+          }
+          adb shell am start -W -n "$package/.MainActivity"
+          initial=""
+          for attempt in {1..15}; do
+            initial="$(immediate_id)"
+            if [[ -n "$initial" ]]; then break; fi
+            sleep 2
+          done
+          if [[ -z "$initial" ]]; then
+            echo "Could not verify the pre-reboot seeded pairing"
+            adb shell "run-as $package ls -lR no_backup databases shared_prefs" || true
+            adb logcat -d -s CallBridge WM-WorkerWrapper AndroidRuntime | grep -Ei 'CallBridge|FATAL EXCEPTION' || true
+            exit 1
+          fi
+          adb shell input keyevent KEYCODE_HOME
+          adb shell locksettings set-pin 1264
           before="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
           adb reboot
           for attempt in {1..60}; do
@@ -62,32 +82,23 @@ jobs:
             sleep 2
           done
           test -n "$after" && test "$after" != "$before" && test "$ready" = 1
+          adb shell input keyevent KEYCODE_WAKEUP
           adb shell input keyevent 82
-          snapshot="$(mktemp -d)"
-          for attempt in {1..30}; do
-            for database in no_backup/androidx.work.workdb databases/androidx.work.workdb; do
-              if adb exec-out run-as "$package" cat "$database" > "$snapshot/work.db" 2>/dev/null &&
-                 test -s "$snapshot/work.db"; then
-                adb exec-out run-as "$package" cat "$database-wal" > "$snapshot/work.db-wal" 2>/dev/null || true
-                if python3 - "$snapshot/work.db" <<'PY'
-          import sqlite3
-          import sys
-          try:
-              with sqlite3.connect(sys.argv[1]) as db:
-                  row = db.execute("SELECT 1 FROM WorkName WHERE name = 'phone-presence-now'").fetchone()
-                  sys.exit(0 if row else 1)
-          except sqlite3.Error:
-              sys.exit(1)
-          PY
-                then
-                  echo "PASS: reboot restored the saved pairing's presence check without opening Call Bridge"
-                  exit 0
-                fi
-              fi
-            done
+          sleep 2
+          adb shell input text 1264
+          adb shell input keyevent KEYCODE_ENTER
+          for attempt in {1..35}; do
+            current="$(immediate_id)"
+            if [[ -n "$current" && "$current" != "$initial" ]]; then
+              echo "PASS: reboot enqueued a new presence check for the saved pairing without reopening Call Bridge"
+              exit 0
+            fi
             sleep 2
           done
-          adb logcat -d -s CallBridge WM-WorkerWrapper AndroidRuntime
+          adb shell dumpsys user | grep -E 'RUNNING|UserInfo' || true
+          adb shell dumpsys package "$package" | grep -E 'PhoneStartup|BOOT_COMPLETED|stopped=' || true
+          adb shell dumpsys activity broadcasts | grep -E 'BOOT_COMPLETED|ru.callbridge.app' | tail -70 || true
+          adb logcat -d -s CallBridge WM-WorkerWrapper AndroidRuntime | grep -Ei 'CallBridge|FATAL EXCEPTION' || true
           exit 1
           BASH
       - uses: reactivecircus/android-emulator-runner@v2
