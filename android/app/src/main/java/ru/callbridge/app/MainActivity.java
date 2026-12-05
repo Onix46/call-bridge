@@ -220,6 +220,7 @@ public class MainActivity extends Activity {
  }
  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
   super.onRequestPermissionsResult(request,permissions,results);
+  refresh();
   if(request==REQUEST_CALL_NOTIFICATIONS&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)requestDialer();
  }
  private void requestCallScreening(){
@@ -292,7 +293,6 @@ public class MainActivity extends Activity {
    });
   }).start();
  }
- @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);refresh();}
  @Override public void onCreate(Bundle savedState){
   super.onCreate(savedState);
   prefs=getSharedPreferences("settings",0);

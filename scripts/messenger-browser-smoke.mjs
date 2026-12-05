@@ -239,9 +239,9 @@ async function testBrowser(peer) {
 
  const live=randomUUID();
  assert.equal((await callState(live,'ringing',workstation.token)).status,401);
+ await callState(live,'ringing');
  const unrelated=peer.send('call-command',{id:phone.id+':'+live,action:'answer'});
  await peer.frame('chat-error',frame=>frame.requestId===unrelated);
- await callState(live,'ringing');
  await placeCall(live);
  const target=call.locator('article').first();
  await target.getByRole('button',{name:'Принять вызов'}).click();
@@ -276,7 +276,7 @@ async function testBrowser(peer) {
  await expect.poll(()=>worker.evaluate(async id=>Boolean((await chrome.storage.local.get('taskReminderState')).taskReminderState?.sent?.includes(id)),reminder.id)).toBe(true);
 
  await page.getByRole('button',{name:'Блокнот',exact:true}).click();
- const note=page.getByLabel('Личный блокнот',{exact:true});
+ const note=page.locator('#personalNoteText');
  await note.fill('Личная рабочая заметка');
  await page.locator('#personalNoteForm').getByRole('button',{name:'Сохранить',exact:true}).click();
  await expect(page.locator('#personalNoteStatus')).toHaveText('Сохранено.');
