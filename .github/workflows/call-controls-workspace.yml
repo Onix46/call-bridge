@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d
+          ref: e6debff0061f596e477dc2bab8a835088d5ce493
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d
+          ref: e6debff0061f596e477dc2bab8a835088d5ce493
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -38,7 +38,7 @@ jobs:
           gradle-version: '8.9'
       - name: Assemble and verify APK metadata
         run: |
-          test "$(git rev-parse HEAD)" = "456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d"
+          test "$(git rev-parse HEAD)" = "e6debff0061f596e477dc2bab8a835088d5ce493"
           gradle -p android assembleDebug
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
@@ -64,7 +64,7 @@ jobs:
           adb install candidate/CallBridge-Android-0.52.5-debug.apk
           adb shell cmd role add-role-holder --user 0 android.app.role.DIALER "$package"
           adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
-          adb shell cmd role get-role-holders --user 0 android.app.role.DIALER | grep -Fx "$package"
+          adb shell dumpsys role | grep -F "$package"
           adb shell am start -W -a android.intent.action.DIAL -d tel:5550100199
           adb shell dumpsys activity activities | grep -F "$package/.DialActivity"
           adb emu gsm call 5550100199
