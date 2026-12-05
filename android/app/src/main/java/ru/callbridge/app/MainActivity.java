@@ -188,6 +188,7 @@ public class MainActivity extends Activity {
  }
  private static final int REQUEST_DIALER=741;
  private static final int REQUEST_CALL_NOTIFICATIONS=742;
+ private static final int REQUEST_SIM_ACCOUNT=743;
  private void requestDialer(){
   RoleManager roles=getSystemService(RoleManager.class);
   if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_DIALER)){
@@ -210,6 +211,8 @@ public class MainActivity extends Activity {
  private void prepareCallNotifications(){
   if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQUEST_CALL_NOTIFICATIONS);
+  }else if(android.os.Build.VERSION.SDK_INT>=31&&checkSelfPermission(android.Manifest.permission.READ_PHONE_NUMBERS)!=PackageManager.PERMISSION_GRANTED){
+   requestPermissions(new String[]{android.Manifest.permission.READ_PHONE_NUMBERS},REQUEST_SIM_ACCOUNT);
   }else if(android.os.Build.VERSION.SDK_INT>=34&&!getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent()){
    message("Для вызовов на заблокированном экране разрешите полноэкранные уведомления Call Bridge в настройках Android.");
    try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,android.net.Uri.parse("package:"+getPackageName())));}
@@ -222,6 +225,7 @@ public class MainActivity extends Activity {
   super.onRequestPermissionsResult(request,permissions,results);
   refresh();
   if(request==REQUEST_CALL_NOTIFICATIONS&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)requestDialer();
+  if(request==REQUEST_SIM_ACCOUNT&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)prepareCallNotifications();
  }
  private void requestCallScreening(){
   RoleManager roles=getSystemService(RoleManager.class);
