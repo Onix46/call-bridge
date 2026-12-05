@@ -284,7 +284,7 @@ async function testBrowser(peer) {
  await page.getByRole('button',{name:'Блокнот',exact:true}).click();
  await expect(note).toHaveValue('Личная рабочая заметка');
  await page.locator('#toggleTasks').click();
- await page.locator('#taskComposer summary').click();
+ await page.locator('#taskComposer > summary').click();
  await page.locator('#taskTitle').fill('Выплата зарплаты');
  await page.locator('#taskDue').fill(new Date(Date.now()+7*86400000).toISOString().slice(0,10)+'T12:00');
  await page.locator('#taskRepeat').selectOption('monthly');
