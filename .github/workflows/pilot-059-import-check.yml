@@ -1,0 +1,52 @@
+name: Verify 0.59.0 catalog import
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/pilot-059-import-check.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c0ba8ed1531a72e51e23b91df7f17bce9c1a724
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: CallBridge-0.59.0-candidate
+          run-id: 47552415844
+          github-token: ${{ github.token }}
+          path: candidate
+      - run: |
+          if ! php -m | grep -qi '^zip$'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y php-zip
+          fi
+          php -l licensing/src/PilotArtifacts.php
+          php licensing/tests/pilot-release.php
+          cd candidate
+          sha256sum -c SHA256SUMS
+      - name: Import the real candidate into isolated storage
+        run: |
+          app_store="$RUNNER_TEMP/callbridge-pilot"
+          php licensing/bin/import-pilot-release.php "$(cat candidate/SOURCE-COMMIT)" "$app_store" candidate/windows.zip candidate/android.zip candidate/widget.zip
+          python3 - "$app_store" <<'PY'
+          import hashlib, json, pathlib, sys
+          store = pathlib.Path(sys.argv[1])
+          catalog = json.loads((store / 'manifest.json').read_text())
+          candidate = json.loads(pathlib.Path('candidate/candidate.json').read_text())
+          names = {'windows': 'CallBridge-Setup.exe', 'android': 'CallBridge-Android.apk', 'widget': 'CallBridge-Widget.zip'}
+          assert catalog.keys() == candidate.keys() == names.keys()
+          for kind, asset in catalog.items():
+              assert (asset['version'], asset['commit']) == (candidate[kind]['version'], candidate[kind]['commit'])
+              files = list(store.glob(asset['sha256'] + '-*'))
+              assert len(files) == 1
+              payload = files[0].read_bytes()
+              assert len(payload) == asset['bytes']
+              assert hashlib.sha256(payload).hexdigest() == asset['sha256']
+          print('All three packages imported and matched their pinned source.')
+          PY
