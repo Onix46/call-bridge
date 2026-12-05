@@ -1,0 +1,89 @@
+name: Verify call controls and workspace tools
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/call-controls-workspace.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci --no-audit --no-fund --prefix local-server
+      - run: npm install --no-save --no-audit --no-fund @playwright/test@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - run: xvfb-run -a node scripts/messenger-browser-smoke.mjs extension
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Assemble and verify APK metadata
+        run: |
+          test "$(git rev-parse HEAD)" = "456b17d074b7a4fe6c4eed34b9bd5f27b1fea28d"
+          gradle -p android assembleDebug
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/cb-android-badging.txt"
+          grep -F "package: name='ru.callbridge.app' versionCode='12' versionName='0.52.5'" "$RUNNER_TEMP/cb-android-badging.txt"
+          "$(dirname "$aapt")/apksigner" verify "$apk"
+          mkdir candidate
+          cp "$apk" candidate/CallBridge-Android-0.52.5-debug.apk
+          (cd candidate && sha256sum CallBridge-Android-0.52.5-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-bridge-android-0525-dev
+          path: candidate/
+          if-no-files-found: error
+      - name: Prepare isolated Android dialer check
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cat > "$RUNNER_TEMP/cb-dialer.sh" <<'BASH'
+          set -euo pipefail
+          package=ru.callbridge.app
+          adb install candidate/CallBridge-Android-0.52.5-debug.apk
+          adb shell cmd role add-role-holder --user 0 android.app.role.DIALER "$package"
+          adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+          adb shell cmd role get-role-holders --user 0 android.app.role.DIALER | grep -Fx "$package"
+          adb shell am start -W -a android.intent.action.DIAL -d tel:5550100199
+          adb shell dumpsys activity activities | grep -F "$package/.DialActivity"
+          adb emu gsm call 5550100199
+          for attempt in {1..15}; do
+            if adb shell dumpsys notification > "$RUNNER_TEMP/cb-notifications" &&
+               grep -F "NotificationRecord" "$RUNNER_TEMP/cb-notifications" | grep -F "$package" | grep -F "incoming-calls"; then
+              echo 'PASS: Android assigned the dialer role, opened the dial pad and posted an incoming GSM call notification.'
+              adb emu gsm cancel 5550100199
+              exit 0
+            fi
+            sleep 2
+          done
+          adb logcat -d -s AndroidRuntime Telecom | tail -80
+          exit 1
+          BASH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/cb-dialer.sh"
