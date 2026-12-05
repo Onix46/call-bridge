@@ -1,0 +1,180 @@
+name: Call Bridge 0.59.0 acceptance candidate
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/pilot-059.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-latest
+    env:
+      PSExecutionPolicyPreference: RemoteSigned
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f3a61e91a13938f6e2173d22cb2ffac04cf429fe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          architecture: x64
+      - name: Test gateway
+        working-directory: local-server
+        run: |
+          npm.cmd ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          $tests = @(Get-ChildItem -File *.test.mjs | ForEach-Object { $_.FullName })
+          node --test --test-concurrency=1 @tests
+          if ($LASTEXITCODE -ne 0) { throw 'Gateway tests failed' }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+          }
+          if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found after installation.' }
+          ./windows/Build-Installer.ps1 -StageDirectory windows/stage -InnoCompiler $iscc
+      - name: Check network preparation script syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/Prepare-Network.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/Network-Settings.ps1).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Check wizard scripts
+        shell: pwsh
+        run: |
+          foreach ($script in @('windows/Network-Wizard.ps1','windows/New-LocalCertificate.ps1')) {
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+      - name: Check Windows firewall diagnostics
+        shell: pwsh
+        run: |
+          $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
+          $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $result = & $powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $settings -Action Status
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '^Private firewall enabled: (True|False|NotConfigured)$') -or -not ($result -match '^Public firewall enabled: (True|False|NotConfigured)$')) { throw 'Firewall profile diagnostic failed' }
+      - name: Check selection of local adapters
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-NetIPAddress {
+            [CmdletBinding()]
+            param($AddressFamily)
+            [pscustomobject]@{IPAddress='192.168.1.20'; AddressState='Preferred'; InterfaceIndex=1; InterfaceAlias='Private test'}
+            [pscustomobject]@{IPAddress='10.1.0.20'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+            [pscustomobject]@{IPAddress='203.0.113.1'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+            [pscustomobject]@{IPAddress='169.254.1.20'; AddressState='Preferred'; InterfaceIndex=2; InterfaceAlias='Public test'}
+          }
+          function Get-NetConnectionProfile {
+            [CmdletBinding()]
+            param([int]$InterfaceIndex)
+            [pscustomobject]@{NetworkCategory=(@{1='Private';2='Public'}[$InterfaceIndex])}
+          }
+          $settings = (Resolve-Path windows/stage/Network-Settings.ps1).Path
+          $result = @(& $settings -Action List)
+          if ($result.Count -ne 2 -or $result[0].IPAddress -ne '10.1.0.20' -or $result[0].Profile -ne 'Public' -or $result[0].InterfaceAlias -ne 'Public test' -or $result[1].Profile -ne 'Private') {
+            throw 'Call Bridge did not select the expected local addresses from both Windows profiles'
+          }
+      - name: Verify installation and the tray launcher
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem windows/output -Filter 'CallBridge-Setup-*-x64.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one installer' }
+          ./windows/Test-Installer.ps1 -Installer $setup[0].FullName
+      - name: Upload Windows installer candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-059-windows
+          path: windows/output/*.exe
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f3a61e91a13938f6e2173d22cb2ffac04cf429fe
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p android assembleDebug
+      - name: Verify the Android package signature
+        run: |
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-059-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  widget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f3a61e91a13938f6e2173d22cb2ffac04cf429fe
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci --no-audit --no-fund --prefix local-server
+      - run: node --test extension/*.test.mjs scripts/crx3.test.mjs
+      - run: npm install --no-save --no-audit --no-fund @playwright/test@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pilot-widget"
+          cp extension/{manifest.json,popup.html,popup.css,popup.js,worker.js,widget.mjs,chat-read.mjs,icon.png} "$RUNNER_TEMP/pilot-widget/"
+          cd "$RUNNER_TEMP/pilot-widget"
+          zip -q ../widget.zip manifest.json popup.html popup.css popup.js worker.js widget.mjs chat-read.mjs icon.png
+      - run: xvfb-run -a node scripts/messenger-browser-smoke.mjs "$RUNNER_TEMP/pilot-widget"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-059-widget
+          path: ${{ runner.temp }}/widget.zip
+          if-no-files-found: error
+  candidate:
+    needs: [windows, android, widget]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f3a61e91a13938f6e2173d22cb2ffac04cf429fe
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pilot-059-*
+          path: stage
+      - name: Verify and package the matching release sources
+        run: |
+          if ! php -m | grep -qi '^zip$'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y php-zip
+          fi
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          php scripts/prepare-pilot-release.php 'f3a61e91a13938f6e2173d22cb2ffac04cf429fe' \
+            stage/pilot-059-windows/CallBridge-Setup-0.59.0-x64.exe \
+            stage/pilot-059-android/app-debug.apk stage/pilot-059-widget/widget.zip "$aapt" candidate
+          printf '%s\n' 'f3a61e91a13938f6e2173d22cb2ffac04cf429fe' > candidate/SOURCE-COMMIT
+          (cd candidate && sha256sum windows.zip android.zip widget.zip candidate.json SOURCE-COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CallBridge-0.59.0-candidate
+          path: candidate/
+          if-no-files-found: error
