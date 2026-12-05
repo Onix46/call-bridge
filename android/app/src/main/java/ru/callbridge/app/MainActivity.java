@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
   boolean canReadContacts=checkSelfPermission(android.Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED;
   contactsButton.setVisibility(canReadContacts?View.GONE:View.VISIBLE);
  }
- @Override protected void onResume(){super.onResume();if(prefs!=null&&roleStatus!=null){refresh();if(paired())PhonePresence.start(this);}}
+ @Override protected void onResume(){super.onResume();if(prefs!=null&&nextStepTitle!=null){refresh();if(paired())PhonePresence.start(this);}}
  @Override protected void onDestroy(){generation++;if(discovery!=null)discovery.cancel();super.onDestroy();}
  private static String validAddress(String raw)throws Exception{
   URI u=new URI(raw.trim());
