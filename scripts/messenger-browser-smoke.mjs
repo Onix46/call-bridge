@@ -289,20 +289,27 @@ async function testBrowser(peer) {
  await page.locator('#taskDue').fill(new Date(Date.now()+7*86400000).toISOString().slice(0,10)+'T12:00');
  await page.locator('#taskRepeat').selectOption('monthly');
  await page.locator('#taskRemind').check();
+ await page.locator('#taskStepsEditor summary').click();
+ await page.locator('#taskSteps').fill('Сверить суммы\nОтправить ведомость');
  await page.locator('#saveTaskTemplate').click();
  await expect(page.locator('#chatTaskStatus')).toHaveText('Шаблон сохранён.');
  await page.locator('#taskTitle').clear();
+ await page.locator('#taskSteps').clear();
  await page.locator('#taskRepeat').selectOption('');
  await page.locator('#taskTemplates').getByRole('button',{name:'Выплата зарплаты',exact:true}).click();
  await expect(page.locator('#taskTitle')).toHaveValue('Выплата зарплаты');
  await expect(page.locator('#taskRepeat')).toHaveValue('monthly');
  await expect(page.locator('#taskRemind')).toBeChecked();
+ await expect(page.locator('#taskSteps')).toHaveValue('Сверить суммы\nОтправить ведомость');
  await page.locator('#chatTaskForm').getByRole('button',{name:'Назначить',exact:true}).click();
  const recurring=page.locator('.chat-task').filter({hasText:'Выплата зарплаты'});
  await expect(recurring).toHaveCount(1);
  await expect(recurring.first()).toContainText('Каждый месяц');
+ await recurring.first().getByRole('checkbox',{name:'Сверить суммы'}).check();
+ await expect(recurring.first().getByRole('group',{name:'Чек-лист · 1 из 2'})).toBeVisible();
  await recurring.first().getByRole('combobox').selectOption('done');
  await expect(recurring).toHaveCount(2);
+ await expect(recurring.first().getByRole('checkbox',{name:'Сверить суммы'})).not.toBeChecked();
  await expect(recurring.getByRole('button',{name:'Остановить повтор'})).toHaveCount(1);
  page.once('dialog',dialog=>dialog.accept());
  await recurring.getByRole('button',{name:'Остановить повтор'}).click();
@@ -323,6 +330,12 @@ async function testBrowser(peer) {
  await expect(call.locator('article')).toHaveCount(4);
  await target.getByRole('button',{name:'Итог разговора',exact:true}).click();
  await expect(call.locator('#previousCallOutcome')).toContainText('Клиенту отправлено предложение');
+ await target.getByRole('button',{name:'Перезвонить',exact:true}).click();
+ await call.getByRole('button',{name:'Через час',exact:true}).click();
+ await expect(call.locator('#callOutcomeStatus')).toContainText('Итог сохранён. Напоминание о звонке');
+ await expect(outcomeForm.locator('textarea')).toHaveValue('Клиент попросил перезвонить.');
+ await expect(page.locator('.chat-task').filter({hasText:'Перезвонить: '})).toContainText('Напоминание включено');
+
 
   const other=await connect(colleague);
  assert.equal((await other.frame('chat-history')).notes.text,'');

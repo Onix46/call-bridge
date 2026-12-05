@@ -63,3 +63,42 @@ test('templates and call outcomes are private and persist after reopen',async t=
  assert.equal(reopened.outcomeFor('owner',sameNumber).previous.text,outcome.text);
  assert.equal(reopened.outcomeFor('other',sameNumber).previous,null);
 });
+
+test('callback saves outcome and reminder together, retries once and preserves conflicting outcomes',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'callbridge-callback-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'chat.json'), store=localChatStore(path), allowed=()=>true;
+ const dueAt=Date.now()+3600000;
+ const callback={id:'phone:call1',phone:'+79000000001',title:'Перезвонить клиенту',text:'Завтра уточнить доставку',
+  revision:0,due:new Date(dueAt).toISOString().slice(0,10),dueAt,submissionId:randomUUID()};
+ const first=await store.scheduleCallback(callback,'manager',allowed);
+ assert.equal(first.outcome.current.text,callback.text);
+ assert.equal(first.task.remind,true);
+ assert.equal((await store.scheduleCallback(callback,'manager',allowed)).task.id,first.task.id);
+ await assert.rejects(store.scheduleCallback({...callback,submissionId:randomUUID()},'manager',allowed));
+ await assert.rejects(store.scheduleCallback({...callback,text:'Другой текст'},'manager',allowed));
+ const reopened=localChatStore(path);
+ await reopened.load();
+ assert.equal(reopened.tasksFor('manager').length,1);
+ assert.equal(reopened.outcomeFor('manager',callback).current.text,callback.text);
+ assert.deepEqual(reopened.tasksFor('other'),[]);
+});
+
+test('checklist progress is executor-only and independent across recurring tasks',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'callbridge-checklist-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'chat.json'), store=localChatStore(path), allowed=()=>true;
+ const repeat={interval:'monthly',start:'2028-01-10T12:00',zone:'Europe/Moscow'};
+ const steps=['Сверить суммы','Отправить ведомость'];
+ const [template]=await store.changeTemplate({kind:'task',text:'Зарплата',steps},'owner',allowed);
+ const first=await store.createTask({to:'manager',title:template.text,steps:template.steps,repeat,submissionId:randomUUID()},'owner',allowed);
+ const check={id:first.id,revision:1,step:0,checked:true};
+ await assert.rejects(store.changeTask(check,'owner',allowed));
+ const updated=await store.changeTask(check,'manager',allowed);
+ assert.equal(updated.checklist[0].done,true);
+ assert.equal((await store.changeTask(check,'manager',allowed)).revision,2);
+ await store.changeTask({id:first.id,status:'done',revision:2},'manager',allowed);
+ const [next]=await store.advanceTasks(Date.parse('2028-01-10T08:59Z'),allowed);
+ assert.deepEqual(next.checklist,steps.map(text=>({text,done:false})));
+ assert.equal(store.tasksFor('owner').find(task=>task.id===first.id).checklist[0].done,true);
+});

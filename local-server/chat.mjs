@@ -10,6 +10,22 @@ const MAX_MESSAGES=5000;
 const MAX_GROUPS=100;
 const MAX_GROUP_MEMBERS=25;
 const MAX_TASKS=500;
+const phoneDigits=phone=>typeof phone==='string'?phone.replace(/\D/g,'').slice(0,24):'';
+function cleanChecklist(steps=[]){
+ if(!Array.isArray(steps)||steps.length>12)return null;
+ const text=steps.map(step=>cleanChatText(step,120));
+ return text.every(Boolean)?text.map(item=>({text:item,done:false})):null;
+}
+function outcomeChange({id,phone,text,revision}){
+ const body=cleanChatText(text,1200);
+ if(!body||typeof id!=='string'||!id||id.length>200||id.startsWith('test:')||!Number.isSafeInteger(revision))throw Error('Invalid outcome');
+ return {text:body,apply(entry){
+  const previous=entry.outcomes.find(item=>item.id===id);
+  if((previous?.revision??0)!==revision)throw Error('Outcome changed');
+  const outcome={id,number:phoneDigits(phone),text:body,revision:revision+1,updatedAt:Date.now()};
+  return {...entry,outcomes:[outcome,...entry.outcomes.filter(item=>item.id!==id)].slice(0,150)};
+ }};
+}
 const taskStatuses=new Set(['open','doing','done']);
 export function cleanChatText(value,max=MAX_CHAT_LENGTH){
  if(typeof value!=='string')return null;
@@ -120,6 +136,36 @@ export function localChatStore(path='chat-messages.json') {
    return {nextTools:[...tools.filter(entry=>entry.seat!==seat),next],result:next};
   });
  }
+ function outcomeView(seat,{id,phone},outcomes=privateTools(seat).outcomes){
+  const number=phoneDigits(phone);
+  return {current:outcomes.find(item=>item.id===id)??null,
+   previous:number?outcomes.find(item=>item.id!==id&&item.number===number)??null:null};
+ }
+ function prepareTask({to,title,description='',due='',dueAt=null,remind=false,repeat,submissionId,steps},actor,allowed){
+   const checklist=cleanChecklist(steps);
+   const name=cleanChatText(title,120);
+   const details=description===''?'':cleanChatText(description,1200);
+   const rule=repeat===undefined?null:cleanRepeat(repeat);
+   if(repeat!==undefined&&!rule)throw Error('Invalid repeat');
+   if(rule)({due,dueAt}=recurringSlot(rule,0));
+   if(!checklist||!name||details===null||!validDueDate(due)||typeof remind!=='boolean'||
+      (dueAt!==null&&(!Number.isSafeInteger(dueAt)||dueAt<1||dueAt>253402300799999))||
+      (remind&&dueAt===null)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))throw Error('Invalid task');
+   return ()=>{
+    if(!allowed(actor))throw Error('Invalid assignee');
+    const duplicate=tasks.find(task=>task.id===submissionId);
+    if(duplicate){
+     if(JSON.stringify(duplicate.checklist?.map(step=>step.text)??[])!==JSON.stringify(checklist.map(step=>step.text))||JSON.stringify(duplicate.repeatRule??null)!==JSON.stringify(rule)||duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due||(duplicate.dueAt??null)!==dueAt||Boolean(duplicate.remind)!==remind)throw Error('Task ID already used');
+     return {result:rule?{...duplicate,repeatActive:series.some(item=>item.id===duplicate.seriesId)}:duplicate};
+    }
+    if(!allowed(to))throw Error('Invalid assignee');
+    if(tasks.length>=MAX_TASKS||rule&&series.length>=100)throw Error('Task storage full');
+    const time=Date.now();
+    const task={id:submissionId,from:actor,to,title:name,description:details,due,...(dueAt===null?{}:{dueAt,remind}),...(checklist.length?{checklist}:{}),...(rule?{seriesId:submissionId,repeat:rule.interval,repeatRule:rule}:{}),status:'open',revision:1,createdAt:time,updatedAt:time};
+    const nextSeries=rule?[...series,{id:task.id,from:actor,to,title:name,description:details,remind,rule,checklist,index:0,latest:task.id}]:series;
+    return {nextTasks:[...tasks,task],nextSeries,result:rule?{...task,repeatActive:true}:task};
+   };
+ }
  function scheduleTasks(currentTasks,currentSeries,now,enabled){
   let nextTasks=currentTasks,nextSeries=currentSeries;
   const generated=[];
@@ -137,6 +183,7 @@ export function localChatStore(path='chat-messages.json') {
    const id=randomUUID();
    const task={id,from:item.from,to:item.to,title:item.title,description:item.description,
     due:next.due,dueAt:next.dueAt,remind:item.remind,seriesId:item.id,repeat:item.rule.interval,
+    ...(item.checklist?.length?{checklist:item.checklist.map(step=>({...step,done:false}))}:{}),
     status:'open',revision:1,createdAt:now,updatedAt:now};
    nextTasks=[...nextTasks,task];
    nextSeries=nextSeries.map(entry=>entry===item?{...item,index:next.index,latest:id}:entry);
@@ -179,42 +226,31 @@ export function localChatStore(path='chat-messages.json') {
    task.seriesId?{...task,repeatActive:series.some(item=>item.id===task.seriesId)}:task);},
   templatesFor(seat){return privateTools(seat).templates;},
   async changeTemplate(data,seat,allowed){
+   const checklist=cleanChecklist(data.steps);
    const types=new Set(['task','outcome']);
    const body=cleanChatText(data.text,data.kind==='task'?120:1200);
    const description=data.description===''||data.description===undefined?'':cleanChatText(data.description,1200);
    const delay=data.delay??null,clock=data.clock??'',remind=data.remind??false;
    const interval=data.interval??'',to=data.to??'';
-   if(!data.remove&&(!types.has(data.kind)||!body||description===null||
+   if(!data.remove&&(!checklist||!types.has(data.kind)||!body||description===null||
     (delay!==null&&(!Number.isInteger(delay)||delay<0||delay>365))||
     (clock!==''&&(typeof clock!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)))||
     (clock!==''&&delay===null)||typeof remind!=='boolean'||(remind&&!clock)||
     !['','daily','weekly','monthly'].includes(interval)||(interval&&!clock)||typeof to!=='string'||to.length>100))throw Error('Invalid template');
    const result=await updateTools(seat,allowed,entry=>{
     if(data.remove)return {...entry,templates:entry.templates.filter(item=>item.id!==data.id)};
-    const properties={kind:data.kind,text:body,...(data.kind==='task'?{description,delay,clock,remind,interval,to}:{})};
+    const properties={kind:data.kind,text:body,...(data.kind==='task'?{description,delay,clock,remind,interval,to,...(checklist.length?{steps:checklist.map(step=>step.text)}:{})}:{})};
     if(entry.templates.some(({id,...item})=>JSON.stringify(item)===JSON.stringify(properties)))return entry;
     if(entry.templates.filter(item=>item.kind===data.kind).length>=16)throw Error('Too many templates');
     return {...entry,templates:[...entry.templates,{id:randomUUID(),...properties}]};
    });
    return result.templates;
   },
-  outcomeFor(seat,{id,phone}){
-   const number=typeof phone==='string'?phone.replace(/\D/g,'').slice(0,24):'';
-   const outcomes=privateTools(seat).outcomes;
-   return {current:outcomes.find(item=>item.id===id)??null,
-    previous:number?outcomes.find(item=>item.id!==id&&item.number===number)??null:null};
-  },
+  outcomeFor(seat,data){return outcomeView(seat,data);},
   async saveOutcome(data,seat,allowed){
-   const text=cleanChatText(data.text,1200);
-   if(!text||typeof data.id!=='string'||data.id.length>200||data.id.startsWith('test:')||!Number.isSafeInteger(data.revision))throw Error('Invalid outcome');
-   const number=typeof data.phone==='string'?data.phone.replace(/\D/g,'').slice(0,24):'';
-   await updateTools(seat,allowed,entry=>{
-    const previous=entry.outcomes.find(item=>item.id===data.id);
-    if((previous?.revision??0)!==data.revision)throw Error('Outcome changed');
-    const outcome={id:data.id,number,text,revision:data.revision+1,updatedAt:Date.now()};
-    return {...entry,outcomes:[outcome,...entry.outcomes.filter(item=>item.id!==data.id)].slice(0,150)};
-   });
-   return this.outcomeFor(seat,data);
+   const change=outcomeChange(data);
+   await updateTools(seat,allowed,change.apply);
+   return outcomeView(seat,data);
   },
   advanceTasks(now,enabled){return update(()=>scheduleTasks(tasks,series,now,enabled));},
   stopRepeat(id,actor,allowed){
@@ -235,40 +271,48 @@ export function localChatStore(path='chat-messages.json') {
     return {nextNotes:[...notes.filter(item=>item.seat!==seat),note],result:note};
    });
   },
-  createTask({to,title,description='',due='',dueAt=null,remind=false,repeat,submissionId},actor,allowed){
-   const name=cleanChatText(title,120);
-   const details=description===''?'':cleanChatText(description,1200);
-   const rule=repeat===undefined?null:cleanRepeat(repeat);
-   if(repeat!==undefined&&!rule)return Promise.reject(Error('Invalid repeat'));
-   if(rule)({due,dueAt}=recurringSlot(rule,0));
-   if(!name||details===null||!validDueDate(due)||typeof remind!=='boolean'||
-      (dueAt!==null&&(!Number.isSafeInteger(dueAt)||dueAt<1||dueAt>253402300799999))||
-      (remind&&dueAt===null)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
+  async createTask(data,actor,allowed){return update(prepareTask(data,actor,allowed));},
+  async scheduleCallback(data,seat,allowed){
+   const {id,revision,submissionId}=data;
+   const prepareOutcome=outcomeChange(data);
+   const outcomeHash=createHash('sha256').update(prepareOutcome.text).digest('hex');
+   if(!Number.isSafeInteger(data.dueAt)||!data.due||typeof data.title!=='string')throw Error('Invalid callback');
+   const description=typeof data.phone==='string'&&data.phone?'Телефон: '+data.phone.slice(0,80):'';
+   const taskChange=prepareTask({
+    to:seat,title:data.title,description,due:data.due,dueAt:data.dueAt,remind:true,submissionId
+   },seat,()=>allowed());
    return update(()=>{
-    if(!allowed(actor))throw Error('Invalid assignee');
-    const duplicate=tasks.find(task=>task.id===submissionId);
-    if(duplicate){
-     if(JSON.stringify(duplicate.repeatRule??null)!==JSON.stringify(rule)||duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due||(duplicate.dueAt??null)!==dueAt||Boolean(duplicate.remind)!==remind)throw Error('Task ID already used');
-     return {result:rule?{...duplicate,repeatActive:series.some(item=>item.id===duplicate.seriesId)}:duplicate};
+    const entry=privateTools(seat);
+    const task=taskChange();
+    if(task.nextTasks===undefined){
+     if(task.result.callback!==id||task.result.callbackRevision!==revision||task.result.callbackHash!==outcomeHash){
+      throw Error('Callback ID already used');
+     }
+     return {result:{task:task.result,outcome:outcomeView(seat,data)}};
     }
-    if(!allowed(to))throw Error('Invalid assignee');
-    if(tasks.length>=MAX_TASKS||rule&&series.length>=100)throw Error('Task storage full');
-    const time=Date.now();
-    const task={id:submissionId,from:actor,to,title:name,description:details,due,...(dueAt===null?{}:{dueAt,remind}),...(rule?{seriesId:submissionId,repeat:rule.interval,repeatRule:rule}:{}),status:'open',revision:1,createdAt:time,updatedAt:time};
-    const nextSeries=rule?[...series,{id:task.id,from:actor,to,title:name,description:details,remind,rule,index:0,latest:task.id}]:series;
-    return {nextTasks:[...tasks,task],nextSeries,result:rule?{...task,repeatActive:true}:task};
+    if(data.dueAt<=Date.now())throw Error('Callback is not in the future');
+    const changed=prepareOutcome.apply(entry);
+    const scheduled={...task.result,callback:id,callbackRevision:revision,callbackHash:outcomeHash};
+    return {
+     nextTasks:[...tasks,scheduled],
+     nextTools:[...tools.filter(item=>item.seat!==seat),changed],
+     result:{task:scheduled,outcome:outcomeView(seat,data,changed.outcomes)}
+    };
    });
   },
-  changeTask({id,status,revision},actor,allowed){
-   if(!taskStatuses.has(status)||!Number.isInteger(revision)||revision<1)return Promise.reject(Error('Invalid task status'));
+  changeTask({id,status,revision,step,checked},actor,allowed){
+   const checklistUpdate=step!==undefined;
+   if((checklistUpdate?(!Number.isInteger(step)||step<0||typeof checked!=='boolean'||status!==undefined):!taskStatuses.has(status))||!Number.isInteger(revision)||revision<1)return Promise.reject(Error('Invalid task status'));
    return update(()=>{
     const task=tasks.find(item=>item.id===id);
     if(!allowed()||task?.to!==actor)throw Error('Task cannot be updated');
     const visible=entry=>entry.seriesId?{...entry,repeatActive:series.some(item=>item.id===entry.seriesId)}:entry;
-    if(task.status===status&&task.revision===revision+1)return {result:visible(task)};
-    if(task.revision!==revision)throw Error('Task has changed');
-    if(task.status===status)return {result:visible(task)};
-    const updated={...task,status,revision:task.revision+1,updatedAt:Date.now()};
+    if(checklistUpdate&&!task.checklist?.[step])throw Error('Checklist item unavailable');
+    const alreadySet=checklistUpdate?task.checklist[step].done===checked:task.status===status;
+    if(task.revision!==revision&&!(alreadySet&&task.revision===revision+1))throw Error('Task has changed');
+    if(alreadySet)return {result:visible(task)};
+    const changes=checklistUpdate?{checklist:task.checklist.map((item,index)=>index===step?{...item,done:checked}:item)}:{status};
+    const updated={...task,...changes,revision:task.revision+1,updatedAt:Date.now()};
     return {nextTasks:tasks.map(item=>item===task?updated:item),result:visible(updated)};
    });
   },

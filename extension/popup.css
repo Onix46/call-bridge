@@ -107,3 +107,8 @@ body.chat-window{width:auto;min-width:320px}
 #tasksToday { appearance: auto; width: auto; height: auto; flex: 0 0 auto; }
 #tasksToday::after { content: none; }
 .mini-window #callOutcomeForm .toolbar { display: flex; flex-wrap: wrap; }
+
+.task-checklist { margin: 8px 0; }
+.task-checklist label { display: flex; align-items: baseline; gap: 7px; overflow-wrap: anywhere; }
+.task-checklist input { flex: 0 0 auto; width: auto; margin: 0; }
+#quickCallback { margin-top: 10px; }

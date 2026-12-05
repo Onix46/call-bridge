@@ -87,7 +87,7 @@ async function connect(){
   const previous=chatReadState?.scope===scope||chatReadState?.scope===undefined?chatReadState:null;
   const state={...reconcileUnread(previous,m.messages,m.self,m.peers,m.unread),scope};
   await chrome.storage.local.set({chatReadState:state});
-  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatScope:scope,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatNote:m.notes??null,chatTemplates:m.templates??null,chatCards:m.cards===true,chatReceipts:[]});
+  await chrome.storage.session.set({chatMessages:m.messages,chatPeers:m.peers,chatSelf:m.self,chatScope:scope,chatUnread:state.unread,chatError:'',chatRevision:crypto.randomUUID(),chatPaging:typeof m.scope==='string',chatGroups:m.groups===true,chatTasks:Array.isArray(m.tasks)?m.tasks:null,chatNote:m.notes??null,chatTemplates:m.templates??null,chatWorkflows:m.workflows===true,chatCards:m.cards===true,chatReceipts:[]});
   await evaluateReminders();
   confirmIncoming(ws,m.messages,m.self,state);
   if(Array.isArray(m.unread)){
@@ -200,7 +200,7 @@ async function connect(){
  socket=null;
  enqueue(async()=>{
   if(generation!==epoch||socket)return;
-  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,chatTemplates:null,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
+  await chrome.storage.session.set({connected:false,connectionProblem:connectionProblem({opened,ready,code:e.code,reason:e.reason}),chatRevision:null,chatGroups:false,chatCards:false,chatTasks:null,chatNote:null,chatTemplates:null,chatWorkflows:false,callStates:[],chatMessages:[],chatPeers:[],chatReceipts:[],chatUnread:[],chatError:''});
  });
  };
  }catch{if(generation===epoch)await chrome.storage.session.set({connected:false,connectionProblem:'transport'});}
@@ -266,7 +266,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   return requestChat(message,reply,6000,'Шлюз не подтвердил запрос');
  }
- if(['chat-task-create','chat-task-update','chat-task-stop-repeat','chat-template-change','call-outcome-read','call-outcome-save'].includes(message?.type)){
+ if(['chat-task-create','chat-task-update','chat-task-stop-repeat','chat-template-change','call-outcome-read','call-outcome-save','call-schedule-callback'].includes(message?.type)){
   if(socket?.readyState!==1||authenticatedSocket!==socket){reply({ok:false,error:'Шлюз не подключён'});return;}
   return requestChat(message,reply,8000,'Шлюз не подтвердил сохранение поручения');
  }
