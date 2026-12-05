@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
  private void refresh(){
   boolean linked=paired();
   RoleManager roles=getSystemService(RoleManager.class);
-  boolean granted=roles!=null&&roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+  boolean granted=roles!=null&&(roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)||roles.isRoleHeld(RoleManager.ROLE_DIALER));
   boolean available=roles!=null&&roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING);
   setup.setVisibility(linked?View.GONE:View.VISIBLE);
   permissions.setVisibility(linked&&!granted?View.VISIBLE:View.GONE);
@@ -186,6 +186,42 @@ public class MainActivity extends Activity {
    String[] choices=addresses.toArray(new String[0]);new AlertDialog.Builder(this).setTitle("Найденные серверы").setItems(choices,(d,i)->verifyServer(choices[i],true)).setNegativeButton("Отмена",null).show();
   });
  }
+ private static final int REQUEST_DIALER=741;
+ private static final int REQUEST_CALL_NOTIFICATIONS=742;
+ private void requestDialer(){
+  RoleManager roles=getSystemService(RoleManager.class);
+  if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_DIALER)){
+   message("Android не поддерживает выбор приложения «Телефон» на этом устройстве.");
+   return;
+  }
+  if(roles.isRoleHeld(RoleManager.ROLE_DIALER)){
+   prepareCallNotifications();
+   return;
+  }
+  if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+   requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQUEST_CALL_NOTIFICATIONS);
+   return;
+  }
+  new AlertDialog.Builder(this).setTitle("Управление вызовами с компьютера")
+   .setMessage("Выберите Call Bridge приложением «Телефон». Кнопки будут доступны на рабочих местах, которым администратор направил звонки этого телефона. Звук остаётся на телефоне. Роль можно сменить в настройках Android.")
+   .setPositiveButton("Продолжить",(dialog,choice)->startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_DIALER),REQUEST_DIALER))
+   .setNegativeButton("Отмена",null).show();
+ }
+ private void prepareCallNotifications(){
+  if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+   requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},REQUEST_CALL_NOTIFICATIONS);
+  }else if(android.os.Build.VERSION.SDK_INT>=34&&!getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent()){
+   message("Для вызовов на заблокированном экране разрешите полноэкранные уведомления Call Bridge в настройках Android.");
+   try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,android.net.Uri.parse("package:"+getPackageName())));}
+   catch(ActivityNotFoundException ignored){}
+  }else{
+   message("Управление звонками с компьютера включено.");
+  }
+ }
+ @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+  super.onRequestPermissionsResult(request,permissions,results);
+  if(request==REQUEST_CALL_NOTIFICATIONS&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)requestDialer();
+ }
  private void requestCallScreening(){
   RoleManager roles=getSystemService(RoleManager.class);
   if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)
@@ -205,6 +241,11 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);refresh();
+  if(request==REQUEST_DIALER){
+   RoleManager roles=getSystemService(RoleManager.class);
+   if(roles!=null&&roles.isRoleHeld(RoleManager.ROLE_DIALER))prepareCallNotifications();
+   return;
+  }
   if(request==REQUEST_CALL_SCREENING){
    RoleManager roles=getSystemService(RoleManager.class);
    boolean granted=roles!=null&&roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
@@ -342,6 +383,8 @@ public class MainActivity extends Activity {
 
   diagnostics=section();
   text(diagnostics,"Подключение и диагностика",18,true).setAccessibilityHeading(true);
+  button(diagnostics,"Управлять звонками с компьютера",false,this::requestDialer);
+  button(diagnostics,"Набрать номер",false,()->startActivity(new Intent(Intent.ACTION_DIAL)));
   check=button(diagnostics,"Проверить соединение",false,()->verifyServer(prefs.getString("url",""),false));
   text(diagnostics,"Последний обычный входящий звонок",14,true);
   incomingStatus=text(diagnostics,"",14,false);

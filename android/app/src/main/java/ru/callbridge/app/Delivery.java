@@ -22,7 +22,10 @@ public class Delivery extends Worker {
  }
 
  private static void enqueue(Context context, String phone, boolean incoming) {
-  String id = UUID.randomUUID().toString();
+  enqueue(context, phone, incoming, UUID.randomUUID().toString());
+ }
+
+ static void enqueue(Context context, String phone, boolean incoming, String id) {
   long time = System.currentTimeMillis();
   if (incoming) IncomingCallStatus.received(context, id, time);
   Data data = new Data.Builder().putString("phone", phone).putString("id", id)

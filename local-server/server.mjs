@@ -6,6 +6,7 @@ import {createTransport} from './transport.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {WebSocketServer,WebSocket} from 'ws';
+import {callControl,validCallStates} from './call-control.mjs';
 import {clientDirectory} from './clients.mjs';
 import {bitrix24Connection,bitrix24Fields} from './bitrix24.mjs';
 import {activate,loadAuthority,saveActivation,clearActivation,accountUrl} from './activation.mjs';
@@ -52,6 +53,19 @@ function isGroup(id){return typeof id==='string'&&id.startsWith('group:');}
 function chatAuthorized(client){
  return client.readyState===WebSocket.OPEN&&client.workstation&&authenticate(config.workstations,client.deviceToken)?.id===client.workstation&&canDeliver(client.workstation);
 }
+function callSeatAllowed(seat,phone){
+ return chatAuthorized(seat)&&recipients(config,phone).includes(seat.workstation);
+}
+const liveCalls=callControl({
+ phoneAllowed:phone=>authenticate(config.phones,phone.token)?.id===phone.id,
+ seatAllowed:callSeatAllowed,
+ publish(phone,call){
+  for(const seat of sockets.clients)if(callSeatAllowed(seat,phone))sendChat(seat,{type:'call-state',call});
+ }
+});
+const callExpiry=setInterval(()=>liveCalls.sweep(),1000);
+callExpiry.unref();
+
 function sendChat(client,payload){
  if(chatAuthorized(client))
   client.send(JSON.stringify(payload));
@@ -77,7 +91,7 @@ async function chatHistory(client){
  messages=messages.filter(m=>m.group||allowed.has(m.from)&&allowed.has(m.to));
  const peers=[...chatPeers().filter(w=>w.id!==client.workstation),...history.groupsFor(client.workstation,config.workstations)];
  const visiblePeers=new Set(peers.map(peer=>peer.id));
- sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),cards:true});
+ sendChat(client,{type:'chat-history',peers,messages,unread:unread?.filter(item=>visiblePeers.has(item.from)),self:client.workstation,scope:chatScope,groups:true,tasks:history.tasksFor(client.workstation),notes:history.noteFor(client.workstation),cards:true});
  if(error)sendChat(client,{type:'chat-error',error:'Локальная история чата недоступна'});
 }
 async function chatMessage(client,raw){
@@ -87,6 +101,24 @@ async function chatMessage(client,raw){
  const reject=error=>sendChat(client,{type:'chat-error',error,requestId});
  const history=chat;
  const peerAllowed=id=>id!==client.workstation&&(isGroup(id)?history.hasGroup(id,client.workstation):enabledSeat(id));
+ if(data.type==='call-command'){
+  if(!requestId)return;
+  if(typeof data.id!=='string'||!liveCalls.request(client,data.id,data.action,requestId)){
+   reject('Действие сейчас недоступно. Проверьте состояние вызова.');
+   return;
+  }
+  sendChat(client,{type:'call-command-queued',requestId});
+  return;
+ }
+ if(data.type==='chat-note-save'){
+  if(!requestId)return;
+  const allowed=()=>history===chat&&chatAuthorized(client);
+  try{
+   const note=await history.saveNote(data,client.workstation,allowed);
+   if(allowed())sendChat(client,{type:'chat-note-saved',requestId,note});
+  }catch{reject('Не удалось сохранить заметку. Проверьте подключение и сохранённую версию.');}
+  return;
+ }
  if(data.type==='chat-task-create'||data.type==='chat-task-update'){
   if(!requestId)return;
   const authorized=()=>history===chat&&chatAuthorized(client);
@@ -292,14 +324,19 @@ const {server,bind,secure,tlsStatus,trustCertificate}=createTransport(async(req,
  if(!req.socket.encrypted&& !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return reply(403,{});
  try{let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>1024)return reply(413,{});}const p=JSON.parse(raw);const result=pairing.consume(p.code,p.kind,config);return result?reply(200,result):reply(403,{error:'Invalid or expired code'});}catch{return reply(400,{});}
  }
- if(req.method!=='POST'||!['/call','/phone-presence'].includes(req.url))return reply(404,{});
- if(req.url==='/phone-presence'&&!req.socket.encrypted&&!development)return reply(403,{});
+ if(req.method!=='POST'||!['/call','/phone-presence','/call-control'].includes(req.url))return reply(404,{});
+ if(req.url!=='/call'&&!req.socket.encrypted&&!development)return reply(403,{});
  const source=authenticate(config.phones,req.headers.authorization?.replace(/^Bearer /,''));
  if(!source)return reply(401,{});
  if(req.url==='/phone-presence'){markPhone(source);return reply(200,{ok:true});}
  try{
  let raw='';for await(const part of req){raw+=part;if(raw.length>4096)return reply(413,{});}
  const p=JSON.parse(raw);
+ if(req.url==='/call-control'){
+  if(authenticate(config.phones,source.token)?.id!==source.id)return reply(401,{});
+  if(!validCallStates(p?.calls))return reply(400,{});
+  return reply(200,{commands:liveCalls.poll(source,p.calls)});
+ }
  if(typeof p.id!=='string'||!p.id||p.id.length>100||typeof p.phone!=='string'||p.phone.length>80||!Number.isFinite(p.time)||Math.abs(Date.now()-p.time)>120000)return reply(400,{});
  const id=source.id+':'+p.id;
  for(const [key,t] of seen)if(Date.now()-t>120000)seen.delete(key);
@@ -337,6 +374,8 @@ server.on('upgrade',(req,socket,head)=>{
  }
  const w=authenticate(config.workstations,raw.toString());if(!w||c.authPending)return c.close(1008);c.authPending=true;clearTimeout(timer);if(licensing?!await licensing.renew(w.id):!development)return c.close(1008,'License unavailable');if(c.readyState!==WebSocket.OPEN||!authenticate(config.workstations,w.token))return c.close(1008);for(const other of sockets.clients)if(other!==c&&other.workstation===w.id)other.terminate();
  c.workstation=w.id;c.deviceToken=w.token;c.isAlive=true;clearTimeout(timer);c.send(JSON.stringify({type:'ready',fields:clientFields()}));
+ const activeCalls=liveCalls.forSeat(c);
+ if(activeCalls.length)sendChat(c,{type:'call-states',calls:activeCalls});
  await chatHistory(c);
  onboarding?.mark('widget');reportRoute();
  });
@@ -364,6 +403,7 @@ function signOut() {
  onboarding=null;
  deviceFlow=null;
  phonePresence.clear();
+ liveCalls.clear();
  pairing.invalidate();
  for(const client of sockets.clients)client.terminate();
  return {activated:false};
@@ -376,6 +416,7 @@ function installLicense(settings){
   chat=localChatStore(chatScope);
  files=localFileStore(join(dirname(chatPath(settings)),'files'));
  licensing=next;
+ liveCalls.clear();
  onboarding=onboardingReporter(settings);
  deviceFlow=null;
  for(const c of sockets.clients)c.terminate();

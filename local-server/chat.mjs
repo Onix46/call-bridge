@@ -59,6 +59,7 @@ export function localChatStore(path='chat-messages.json') {
  let groupMessages=[];
  let groups=[];
  let tasks=[];
+ let notes=[];
  let groupRevision=0;
  let queue=Promise.resolve();
  let loading;
@@ -68,32 +69,35 @@ export function localChatStore(path='chat-messages.json') {
   const directList=combined?direct?.messages:direct??[];
   const workspace=shared??(combined?direct:{messages:[],groups:[],tasks:[]});
   if(!Array.isArray(directList)||!Array.isArray(workspace?.messages)||!Array.isArray(workspace.groups)||(workspace.tasks!==undefined&&!Array.isArray(workspace.tasks)))throw Error('Invalid local chat data');
+  if(workspace.notes!==undefined&&!Array.isArray(workspace.notes))throw Error('Invalid local notes');
   const valid=m=>m&&typeof m.id==='string'&&typeof m.from==='string'&&typeof m.to==='string'&&typeof m.text==='string'&&Number.isFinite(m.time);
   const next=directList.filter(m=>valid(m)&&!m.group).slice(-MAX_MESSAGES);
   const nextGroupMessages=workspace.messages.filter(m=>valid(m)&&m.group).slice(-MAX_MESSAGES);
   if(combined){
-   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[]});
+   if(shared===undefined)await saveJson(sharedPath,{messages:nextGroupMessages,groups:workspace.groups,tasks:workspace.tasks??[],notes:workspace.notes??[]});
    await saveJson(path,next);
   }
   messages=next;
   groupMessages=nextGroupMessages;
   groups=workspace.groups;
   tasks=workspace.tasks??[];
+  notes=workspace.notes??[];
  })().catch(error=>{loading=undefined;throw error;});
  const update=change=>{
   const job=queue.then(async()=>{
    await load();
-   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,result}=change();
+   const {next=messages,nextGroupMessages=groupMessages,nextGroups=groups,nextTasks=tasks,nextNotes=notes,result}=change();
    if(next!==messages){
     await saveJson(path,next);
     messages=next;
    }
-   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks){
-    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks});
+   if(nextGroupMessages!==groupMessages||nextGroups!==groups||nextTasks!==tasks||nextNotes!==notes){
+    await saveJson(sharedPath,{messages:nextGroupMessages,groups:nextGroups,tasks:nextTasks,notes:nextNotes});
     groupMessages=nextGroupMessages;
     if(groups!==nextGroups)groupRevision++;
     groups=nextGroups;
     tasks=nextTasks;
+    notes=nextNotes;
    }
    return result;
   });
@@ -132,21 +136,34 @@ export function localChatStore(path='chat-messages.json') {
   groupCanRead,
   groupRevision:()=>groupRevision,
   tasksFor(seat){return tasks.filter(task=>task.from===seat||task.to===seat);},
-  createTask({to,title,description='',due='',submissionId},actor,allowed){
+  noteFor(seat){return notes.find(note=>note.seat===seat)??{text:'',revision:0};},
+  saveNote({text,revision},seat,allowed){
+   if(typeof text!=='string'||text.length>4000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text)||!Number.isSafeInteger(revision)||revision<0)return Promise.reject(Error('Invalid note'));
+   return update(()=>{
+    if(!allowed())throw Error('Note unavailable');
+    const previous=notes.find(note=>note.seat===seat);
+    if((previous?.revision??0)!==revision)throw Error('Note changed');
+    const note={seat,text,revision:revision+1};
+    return {nextNotes:[...notes.filter(item=>item.seat!==seat),note],result:note};
+   });
+  },
+  createTask({to,title,description='',due='',dueAt=null,remind=false,submissionId},actor,allowed){
    const name=cleanChatText(title,120);
    const details=description===''?'':cleanChatText(description,1200);
-   if(!name||details===null||!validDueDate(due)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
+   if(!name||details===null||!validDueDate(due)||typeof remind!=='boolean'||
+      (dueAt!==null&&(!Number.isSafeInteger(dueAt)||dueAt<1||dueAt>253402300799999))||
+      (remind&&dueAt===null)||typeof submissionId!=='string'||!/^[a-f0-9-]{36}$/.test(submissionId))return Promise.reject(Error('Invalid task'));
    return update(()=>{
-    if(to===actor||!allowed(actor))throw Error('Invalid assignee');
+    if(!allowed(actor))throw Error('Invalid assignee');
     const duplicate=tasks.find(task=>task.id===submissionId);
     if(duplicate){
-     if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due)throw Error('Task ID already used');
+     if(duplicate.from!==actor||duplicate.to!==to||duplicate.title!==name||duplicate.description!==details||duplicate.due!==due||(duplicate.dueAt??null)!==dueAt||Boolean(duplicate.remind)!==remind)throw Error('Task ID already used');
      return {result:duplicate};
     }
     if(!allowed(to))throw Error('Invalid assignee');
     if(tasks.length>=MAX_TASKS)throw Error('Task storage full');
     const time=Date.now();
-    const task={id:submissionId,from:actor,to,title:name,description:details,due,status:'open',revision:1,createdAt:time,updatedAt:time};
+    const task={id:submissionId,from:actor,to,title:name,description:details,due,...(dueAt===null?{}:{dueAt,remind}),status:'open',revision:1,createdAt:time,updatedAt:time};
     return {nextTasks:[...tasks,task],result:task};
    });
   },

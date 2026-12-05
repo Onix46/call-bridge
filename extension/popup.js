@@ -233,14 +233,100 @@ function bitrixCardLink(call, fields){
  return link;
 }
 
+const callForm=el('callTaskForm');
+let callTaskAttempt;
+let callTaskScope;
+let callRenderRevision=0;
+function callStatus(text){
+ const element=el('callActionStatus');
+ element.textContent=text;
+ element.hidden=!text;
+}
+
+async function openCallTask(call,card){
+ const {chatSelf,chatPeers=[],chatScope,chatTasks}=await chrome.storage.session.get(['chatSelf','chatPeers','chatScope','chatTasks']);
+ if(!chatSelf||!chatScope||!Array.isArray(chatTasks)||!card.isConnected)return;
+ if(!callForm.hidden&&callForm.dataset.call!==call.id&&!window.confirm('Заменить текущее поручение новым?'))return;
+ callForm.reset();
+ el('callTaskDue').required=false;
+ callTaskAttempt=null;
+ callTaskScope=chatScope;
+ callForm.dataset.call=call.id;
+ const assignee=el('callTaskAssignee');
+ assignee.replaceChildren(...[{id:chatSelf,name:'Себе'},...chatPeers.filter(peer=>!peer.group)].map(peer=>{
+  const option=node('option',peer.name);
+  option.value=peer.id;
+  return option;
+ }));
+ const label=String(call.name||call.phone||'клиенту');
+ el('callTaskTitle').value=('Перезвонить: '+label).slice(0,120);
+ el('callTaskDetails').value=call.phone&&call.phone!==label?'Телефон: '+call.phone:'';
+ card.after(callForm);
+ callForm.hidden=false;
+ el('callTaskTitle').focus();
+}
+
+el('cancelCallTask').onclick=()=>{callForm.hidden=true;callTaskAttempt=null;};
+el('callTaskRemind').onchange=()=>{el('callTaskDue').required=el('callTaskRemind').checked;};
+callForm.onsubmit=async event=>{
+ event.preventDefault();
+ const button=callForm.querySelector('button[type=submit]');
+ if(button.disabled)return;
+ const due=el('callTaskDue').value,remind=el('callTaskRemind').checked;
+ const dueAt=due?new Date(due).getTime():null;
+ if(remind&&(!dueAt||dueAt<=Date.now())){callStatus('Для напоминания выберите дату и время в будущем.');return;}
+ const payload={type:'chat-task-create',to:el('callTaskAssignee').value,title:el('callTaskTitle').value.trim(),description:el('callTaskDetails').value.trim(),due:due.slice(0,10),dueAt,remind};
+ const key=JSON.stringify(payload);
+ if(callTaskAttempt?.key!==key)callTaskAttempt={key,id:crypto.randomUUID()};
+ const attempt=callTaskAttempt;
+ button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({...payload,submissionId:attempt.id});
+  if(callTaskAttempt!==attempt)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось создать поручение');
+  callForm.hidden=true;
+  callTaskAttempt=null;
+  callStatus('Поручение сохранено.');
+ }catch(error){if(callTaskAttempt===attempt)callStatus(error.message);}
+ finally{button.disabled=false;}
+};
+
+function callControls(call,state){
+ const row=node('div',undefined,'call-control');
+ const actions=state?.state==='ringing'?[['answer','Принять вызов'],['reject','Отклонить']]:
+  state?.state==='active'?[['hangup','Завершить звонок']]:[];
+ for(const [action,label] of actions){
+  const button=node('button',label,action==='answer'?'primary':'end-call');
+  button.type='button';
+  button.disabled=Boolean(state.pending);
+  button.onclick=async()=>{
+   for(const item of row.querySelectorAll('button'))item.disabled=true;
+   callStatus('');
+   try{
+    const result=await chrome.runtime.sendMessage({type:'call-command',id:call.id,action});
+    if(!result?.ok)throw Error(result?.error||'Не удалось передать действие');
+   }catch(error){callStatus(error.message);await render().catch(()=>{});}
+  };
+  row.append(button);
+ }
+ return row;
+}
+
 async function render(){
- const [{calls=[],chatCards,chatPeers=[]},{callDisplay}]=await Promise.all([
-  chrome.storage.session.get(['calls','chatCards','chatPeers']),chrome.storage.local.get('callDisplay')
+ const revision=++callRenderRevision;
+ const [{calls=[],chatCards,chatPeers=[],chatTasks,chatScope,callStates=[]},{callDisplay}]=await Promise.all([
+  chrome.storage.session.get(['calls','chatCards','chatPeers','chatTasks','chatScope','callStates']),chrome.storage.local.get('callDisplay')
  ]);
+ if(revision!==callRenderRevision)return;
+ if(!callForm.hidden&&callTaskScope!==chatScope){callForm.hidden=true;callForm.reset();callTaskAttempt=null;}
+ const formFocused=callForm.contains(document.activeElement)?document.activeElement:null;
+ const container=el('calls'),states=new Map(callStates.map(state=>[state.id,state]));
+ if(container.contains(callForm))container.after(callForm);
  el('empty').hidden=calls.length>0;
  const visibleCalls=windowMode==='mini'?calls.slice(0,1):calls;
  el('calls').replaceChildren(...visibleCalls.map(call=>{
   const card=node('article');
+  card.dataset.call=call.id;
   if(windowMode==='full'){
    const head=node('div',undefined,'callhead');
    head.append(node('span',call.source||'Телефон'),node('time',new Date(call.time).toLocaleTimeString()));
@@ -263,8 +349,21 @@ async function render(){
   }
   if(!fields.basic.length&&!fields.clients.length&&(call.phone||!fieldVisible(callDisplay,windowMode,'phone')))card.append(node('div','Нет данных для выбранных полей','muted'));
   else if(windowMode==='full'&&!call.clients?.length)card.append(node('div','В локальной базе не найден','muted'));
+  const actions=callControls(call,states.get(call.id));
+  if(Array.isArray(chatTasks)&&!call.id.startsWith('test:')){
+   const task=node('button','Создать поручение');
+   task.type='button';
+   task.onclick=()=>openCallTask(call,card).catch(()=>callStatus('Не удалось открыть поручение.'));
+   actions.append(task);
+  }
+  if(actions.childElementCount)card.append(actions);
   return card;
  }));
+ if(!callForm.hidden){
+  const anchor=[...container.children].find(card=>card.dataset.call===callForm.dataset.call);
+  if(anchor)anchor.after(callForm);
+  if(formFocused)formFocused.focus({preventScroll:true});
+ }
 }
 
 let fileBusy=false,pendingUpload=null;
@@ -370,7 +469,7 @@ function showTasks(tasks,self,peers,scope,ready){
  const assigned=tasks.filter(task=>task.to===self&&task.status!=='done').length;
  toggle.textContent=assigned?'Поручения ('+assigned+')':'Поручения';
  if(panel.hidden)return;
- const colleagues=peers.filter(peer=>!peer.group);
+ const colleagues=[{id:self,name:'Себе'},...peers.filter(peer=>!peer.group)];
  const assignee=el('taskAssignee'),previous=assignee.value;
  const placeholder=node('option','Выберите исполнителя');placeholder.value='';
  assignee.replaceChildren(placeholder,...colleagues.map(peer=>{const option=node('option',peer.name);option.value=peer.id;return option;}));
@@ -383,9 +482,12 @@ function showTasks(tasks,self,peers,scope,ready){
   item.append(node('strong',task.title));
   const received=task.to===self;
   const counterpart=colleagues.find(peer=>peer.id===(received?task.from:task.to))?.name||'Рабочее место отключено';
-  item.append(node('small',(received?'Назначил ':'Исполнитель ')+counterpart));
+  if(task.from!==task.to)item.append(node('small',(received?'Назначил ':'Исполнитель ')+counterpart));
   if(task.description)item.append(node('p',task.description));
-  if(task.due){
+  if(Number.isSafeInteger(task.dueAt)){
+   const date=new Date(task.dueAt);
+   item.append(node('small','Срок '+date.toLocaleString('ru-RU',{dateStyle:'medium',timeStyle:'short'})+(task.remind?' · Напоминание включено':'')));
+  }else if(task.due){
    const date=new Date(task.due+'T12:00:00');
    item.append(node('small','Срок '+date.toLocaleDateString('ru-RU')));
   }
@@ -529,12 +631,75 @@ async function loadDialog(target){
   if(dialog===target)await renderChat();
  }
 }
+let noteScope,noteRevision,noteSaved='',noteBusy=false,lastPanelRequest;
+const noteText=el('personalNoteText'),noteStatus=el('personalNoteStatus');
+function openChatPanel(panel){
+ const button=el(panel==='notes'?'toggleNotes':'toggleTasks');
+ const section=el(panel==='notes'?'personalNotes':'chatTaskPanel');
+ section.hidden=false;
+ button.setAttribute('aria-expanded','true');
+}
+function showNote(note,scope){
+ if(scope!==noteScope){
+  noteScope=scope;
+  noteSaved='';
+  noteText.value='';
+  noteStatus.textContent='';
+  noteRevision=undefined;
+  el('personalNotes').hidden=true;
+  el('toggleNotes').setAttribute('aria-expanded','false');
+ }
+ el('toggleNotes').hidden=!note&&el('personalNotes').hidden;
+ el('personalNoteForm').querySelector('button').disabled=!note||noteBusy;
+ if(!note||note.revision===noteRevision)return;
+ if(noteRevision===undefined||noteText.value===noteSaved){
+  noteText.value=note.text;
+  noteSaved=note.text;
+  noteRevision=note.revision;
+ }else if(!noteBusy){
+  noteStatus.textContent='Блокнот был обновлён в другом окне. Скопируйте свой черновик и заново откройте окно.';
+ }
+}
+el('toggleNotes').onclick=()=>{
+ const panel=el('personalNotes');
+ panel.hidden=!panel.hidden;
+ el('toggleNotes').setAttribute('aria-expanded',String(!panel.hidden));
+ if(!panel.hidden)noteText.focus();
+};
+el('personalNoteForm').onsubmit=async event=>{
+ event.preventDefault();
+ if(noteBusy||noteRevision===undefined)return;
+ const scope=noteScope,text=noteText.value;
+ const button=el('personalNoteForm').querySelector('button');
+ noteBusy=true;
+ button.disabled=true;
+ try{
+  const result=await chrome.runtime.sendMessage({type:'chat-note-save',text,revision:noteRevision});
+  if(scope!==noteScope)return;
+  if(!result?.ok)throw Error(result?.error||'Не удалось сохранить заметку');
+  noteRevision=result.note.revision;
+  noteSaved=result.note.text;
+  noteStatus.textContent='Сохранено.';
+ }catch(error){if(scope===noteScope)noteStatus.textContent=error.message;}
+ finally{noteBusy=false;renderChat().catch(()=>{});}
+};
+for(const [id,panel] of [['openTasksWindow','tasks'],['openNotesWindow','notes']]){
+ el(id).onclick=()=>chrome.runtime.sendMessage({type:'open-chat-window',panel}).catch(()=>{});
+}
 async function renderChat(){
  if(callWindow)return;
- const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','connected']);
+ const {chatMessages=[],chatPeers=[],chatSelf,chatScope,chatError,chatUnread=[],chatRevision,chatPaging,chatGroups,chatTasks,chatNote,chatPanelRequest,connected}=await chrome.storage.session.get(['chatMessages','chatPeers','chatSelf','chatScope','chatError','chatUnread','chatRevision','chatPaging','chatGroups','chatTasks','chatNote','chatPanelRequest','connected']);
  el('chatUnreadCount').textContent=chatUnread.length?String(chatUnread.length):'';
+ el('openTasksWindow').hidden=!Array.isArray(chatTasks);
+ el('openNotesWindow').hidden=!chatNote;
  if(!chatWindow)return;
+ showNote(chatNote,chatScope);
  showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
+ if(chatPanelRequest&&lastPanelRequest!==chatPanelRequest.id&&chatRevision){
+  lastPanelRequest=chatPanelRequest.id;
+  openChatPanel(chatPanelRequest.panel);
+  if(chatPanelRequest.panel==='tasks')showTasks(chatTasks,chatSelf,chatPeers,chatScope,Boolean(chatRevision));
+ }
  const unreadCounts=new Map();
  for(const {from} of chatUnread)unreadCounts.set(from,(unreadCounts.get(from)??0)+1);
  const select=el('chatPeer'),previous=chatScope===composerScope?(select.value||preferredPeer):'';
@@ -671,8 +836,8 @@ chrome.storage.onChanged.addListener((changes,area)=>{
  if(area==='session'&&dialog&&changes.chatReceipts){
   for(const receipt of changes.chatReceipts.newValue??[])dialog.receipts.set(receipt.id,receipt);
  }
- if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision||changes.chatTasks))renderChat().catch(()=>{});
- if(area==='session'&&(changes.chatPeers||changes.chatCards)&&!chatWindow)render().catch(()=>{});
+ if(area==='session'&&(changes.chatMessages||changes.chatPeers||changes.chatSelf||changes.chatError||changes.chatUnread||changes.chatRevision||changes.chatTasks||changes.chatNote||changes.chatPanelRequest))renderChat().catch(()=>{});
+ if(area==='session'&&(changes.chatPeers||changes.chatCards||changes.chatTasks||changes.callStates)&&!chatWindow)render().catch(()=>{});
  if(area==='local'||area==='session'&&(changes.calls||changes.connected||changes.connectionProblem)){
   screen().catch(()=>{});
  }

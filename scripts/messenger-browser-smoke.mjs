@@ -65,12 +65,20 @@ async function connect(seat) {
  };
 }
 
-async function placeCall() {
+async function placeCall(id=randomUUID()) {
  const response = await fetch(origin+'/call', {
   method:'POST', headers:{Authorization:'Bearer '+phone.token,'Content-Type':'application/json'},
-  body:JSON.stringify({id:randomUUID(),phone:caller,time:Date.now()}), signal:AbortSignal.timeout(5000)
+  body:JSON.stringify({id,phone:caller,time:Date.now()}), signal:AbortSignal.timeout(5000)
  });
  assert.equal(response.status, 200);
+}
+
+async function callState(id,state,token=phone.token) {
+ const response=await fetch(origin+'/call-control',{
+  method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+  body:JSON.stringify({calls:[{id,state}]}),signal:AbortSignal.timeout(5000)
+ });
+ return {status:response.status,...await response.json()};
 }
 
 async function startFixture() {
@@ -138,7 +146,7 @@ async function testBrowser(peer) {
  const executablePath = process.env.CB_BROWSER_EXECUTABLE;
  context = await chromium.launchPersistentContext(join(directory,'browser'), {
   ...(executablePath ? {executablePath} : {channel:'chromium'}),
-  headless:false, args:['--disable-extensions-except='+folder,'--load-extension='+folder]
+  headless:process.env.CB_BROWSER_HEADLESS==='1', args:['--disable-extensions-except='+folder,'--load-extension='+folder]
  });
  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker',{timeout:15000});
  await worker.evaluate(async ({token,address}) => {
@@ -228,6 +236,57 @@ async function testBrowser(peer) {
  const card = await peer.frame('chat-message', frame => Array.isArray(frame.message.card));
  assert.deepEqual(card.message.card,[{label:'Номер заказа',value:order}]);
  console.log('PASS: direct reply, group message, task completion and selected Excel field shared from a call card');
+
+ const live=randomUUID();
+ assert.equal((await callState(live,'ringing',workstation.token)).status,401);
+ const unrelated=peer.send('call-command',{id:phone.id+':'+live,action:'answer'});
+ await peer.frame('chat-error',frame=>frame.requestId===unrelated);
+ await callState(live,'ringing');
+ await placeCall(live);
+ const target=call.locator('article').first();
+ await target.getByRole('button',{name:'Принять вызов'}).click();
+ const answer=await waitFor(async()=>(await callState(live,'ringing')).commands.find(command=>command.action==='answer'),'answer command');
+ assert.equal(answer.call,live);
+ await callState(live,'active');
+ await target.getByRole('button',{name:'Завершить звонок'}).click();
+ await waitFor(async()=>(await callState(live,'active')).commands.find(command=>command.action==='hangup'),'hangup command');
+ await callState(live,'ended');
+ await expect(target.getByRole('button',{name:'Завершить звонок'})).toHaveCount(0);
+
+ const rejectCall=randomUUID();
+ await callState(rejectCall,'ringing');
+ await placeCall(rejectCall);
+ await target.getByRole('button',{name:'Отклонить'}).click();
+ await waitFor(async()=>(await callState(rejectCall,'ringing')).commands.find(command=>command.action==='reject'),'reject command');
+ await callState(rejectCall,'ended');
+
+ await target.getByRole('button',{name:'Создать поручение'}).click();
+ const callForm=call.locator('#callTaskForm');
+ await expect(callForm.getByLabel('Исполнитель')).toHaveValue(workstation.id);
+ await callForm.getByLabel('Название').fill('Перезвонить клиенту');
+ await callForm.getByLabel('Срок').fill('2037-01-08T12:00');
+ await callForm.getByRole('switch').check();
+ await callForm.getByRole('button',{name:'Создать',exact:true}).click();
+ await expect(call.locator('#callActionStatus')).toHaveText('Поручение сохранено.');
+ const taskItem=page.locator('.chat-task').filter({hasText:'Перезвонить клиенту'});
+ await expect(taskItem).toContainText('12:00');
+ await expect(taskItem).toContainText('Напоминание включено');
+ const remind=peer.send('chat-task-create',{to:workstation.id,title:'Срок наступил',dueAt:Date.now()-1,remind:true,submissionId:randomUUID()});
+ const reminder=await peer.frame('chat-task-saved',frame=>frame.requestId===remind);
+ await expect.poll(()=>worker.evaluate(async id=>Boolean((await chrome.storage.local.get('taskReminderState')).taskReminderState?.sent?.includes(id)),reminder.id)).toBe(true);
+
+ await page.getByRole('button',{name:'Блокнот',exact:true}).click();
+ const note=page.getByLabel('Личный блокнот',{exact:true});
+ await note.fill('Личная рабочая заметка');
+ await page.locator('#personalNoteForm').getByRole('button',{name:'Сохранить',exact:true}).click();
+ await expect(page.locator('#personalNoteStatus')).toHaveText('Сохранено.');
+ await page.reload();
+ await page.getByRole('button',{name:'Блокнот',exact:true}).click();
+ await expect(note).toHaveValue('Личная рабочая заметка');
+ const other=await connect(colleague);
+ assert.equal((await other.frame('chat-history')).notes.text,'');
+ console.log('PASS: call actions, callback due time and reminder, private notes');
+
 }
 
 try {
