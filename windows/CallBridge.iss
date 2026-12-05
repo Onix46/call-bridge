@@ -4,7 +4,7 @@
 [Setup]
 AppId=CallBridge.Local
 AppName=Call Bridge Server
-AppVersion=0.58.0
+AppVersion=0.59.0
 AppMutex=Local\CallBridge.Tray.v1
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
@@ -12,7 +12,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.58.0-x64
+OutputBaseFilename=CallBridge-Setup-0.59.0-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Server
