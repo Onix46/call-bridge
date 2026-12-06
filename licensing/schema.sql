@@ -137,3 +137,13 @@ CREATE TABLE IF NOT EXISTS installation_onboarding (
  test BIGINT UNSIGNED NOT NULL DEFAULT 0,
  FOREIGN KEY (installation_id) REFERENCES installations(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS support_feedback (
+ id CHAR(36) PRIMARY KEY,
+ created_at BIGINT UNSIGNED NOT NULL,
+ email VARCHAR(254) NOT NULL,
+ message TEXT NOT NULL,
+ image_type VARCHAR(16) NULL,
+ image MEDIUMBLOB NULL,
+ INDEX(created_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

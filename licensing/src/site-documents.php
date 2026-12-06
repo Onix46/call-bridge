@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 const SITE_DOCUMENTS = [
- '/privacy' => ['Политика обработки персональных данных для сайта', 'privacy.txt'],
- '/offer' => ['Договор-оферта', 'offer.txt'],
+ '/privacy' => ['Политика конфиденциальности', 'privacy.txt'],
+ '/offer' => ['Публичная оферта', 'offer.txt'],
 ];
 
 function siteDocument(string $path): ?string {
@@ -21,5 +21,5 @@ function siteDocumentLinks(): string {
  foreach (SITE_DOCUMENTS as $path=>[$title]) {
   if (siteDocument($path)!==null) $links[] = '<a href="'.h($path).'">'.h($title).'</a>';
  }
- return $links ? '<p>'.implode(' · ', $links).'</p>' : '';
+ return $links ? '<nav class="legal-links" aria-label="Правовые документы">'.implode('', $links).'</nav>' : '';
 }

@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS support_feedback (
+ id CHAR(36) PRIMARY KEY,
+ created_at BIGINT UNSIGNED NOT NULL,
+ email VARCHAR(254) NOT NULL,
+ message TEXT NOT NULL,
+ image_type VARCHAR(16) NULL,
+ image MEDIUMBLOB NULL,
+ INDEX(created_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
