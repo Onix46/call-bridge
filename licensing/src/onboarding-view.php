@@ -2,8 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/PilotPackages.php';
 
-function pilotDownloadButton(string $kind, ?string $label=null): string {
- $label ??= match ($kind) {
+function pilotDownloadButton(string $kind): string {
+ $label = match ($kind) {
   'windows' => 'Скачать установщик Windows (.exe)',
   'android' => 'Скачать приложение Android (.apk)',
   'widget' => 'Скачать виджет (.zip)',
@@ -11,18 +11,12 @@ function pilotDownloadButton(string $kind, ?string $label=null): string {
  return '<a class="btn" href="/account/start?package='.$kind.'">'.h($label).'</a>';
 }
 
-function operaAddonUrl(): ?string {
- $slug=getenv('CB_OPERA_ADDON_SLUG')?:'';
- if(!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/D',$slug))return null;
- return 'https://addons.opera.com/extensions/details/'.$slug.'/';
-}
-
 function onboardingSteps(): array {
  return [
   'server' => ['Установите Call Bridge Server', 'Скачайте и запустите файл .exe на компьютере, который будет работать шлюзом. Откройте Call Bridge из меню «Пуск». В меню значка Call Bridge рядом с часами выберите «Открыть локальную панель» и войдите в аккаунт, чтобы кабинет получил подтверждение установки.'],
   'login' => ['Войдите в аккаунт из программы', 'В локальной панели нажмите «Войти в аккаунт» и подтвердите подключение в открывшейся вкладке. Дождитесь сообщения о входе в Call Bridge Server.'],
   'workstation' => ['Создайте рабочее место', 'В локальной панели добавьте рабочее место. В мастере настройки сети включите защищённое подключение и настройте доверие к сертификату на компьютере с виджетом.'],
-  'widget' => ['Установите и подключите виджет', 'Распакуйте ZIP в постоянную папку. Откройте расширения браузера, включите режим разработчика и загрузите распакованную папку. Скопируйте приглашение рабочего места из локальной панели в виджет и нажмите «Подключиться».'],
+  'widget' => ['Установите и подключите виджет', 'Скачайте ZIP и установите виджет по инструкции для вашего браузера. Затем вставьте приглашение рабочего места из локальной панели и нажмите «Подключиться».'],
   'android' => ['Установите приложение Android', 'Скачайте файл .apk на телефон и откройте его для установки. Откройте приложение, настройте доверие к локальному сертификату и разрешите определение звонков. Затем подключите телефон по QR, чтобы подтвердить установку.'],
   'phone' => ['Подключите телефон по QR', 'В локальной панели добавьте телефон и откройте его QR-код. Отсканируйте его из приложения Call Bridge в локальной сети.'],
   'route' => ['Проверьте маршрут', 'В локальной панели сохраните маршрут от подключённого телефона до рабочего места с виджетом. Шлюз подтвердит маршрут, когда оба устройства выйдут на связь.'],
@@ -56,14 +50,10 @@ function onboardingView(array $status, bool $verified, bool $active): string {
    $html .= '<p>Для начала настройки нужна действующая подписка.</p><p><a href="/account/billing">Проверить подписку</a></p>';
   } else {
    [$label, $hint] = $steps[$next];
-   $hasWidgetStore = $next === 'widget' && operaAddonUrl() !== null;
-   if ($hasWidgetStore) {
-    $hint = 'Выберите способ установки для своего браузера. Затем вставьте в виджет приглашение рабочего места из локальной панели и нажмите «Подключиться».';
-   }
    $html .= '<h3>'.h($label).'</h3><p>'.h($hint).'</p>';
    $package = ['server'=>'windows', 'widget'=>'widget', 'android'=>'android'][$next] ?? null;
-   if ($hasWidgetStore) {
-    $html .= '<p><a class="btn" href="/account/start#widget">Способы установки виджета</a></p>';
+   if ($next === 'widget') {
+    $html .= '<p><a class="btn" href="/account/start#widget">Скачать виджет и открыть инструкцию</a></p>';
    } elseif ($package) {
     $packages = new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
     $html .= $packages->getApproved($package)
