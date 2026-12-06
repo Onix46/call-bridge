@@ -44,14 +44,13 @@ if(is_string($recover)&&isset($recovery[$recover])){
 
 $steps=[
  'windows'=>['1. Установите Call Bridge Server','Откройте скачанный файл .exe. После установки откройте Call Bridge из меню «Пуск». В области уведомлений рядом с часами откройте меню значка Call Bridge и выберите «Открыть локальную панель». В панели нажмите «Войти в аккаунт». Во вкладке подтверждения проверьте email. Если указан другой адрес, нажмите «Войти в другой аккаунт», затем подтвердите подключение. Включите локальную сеть в мастере и выберите «Доверять на этом ПК».'],
- 'widget'=>['2. Подключите рабочее место','Распакуйте ZIP в постоянную папку. Введите в адресной строке Яндекс Браузера <code>browser://extensions/</code>, Chrome <code>chrome://extensions/</code> или Edge <code>edge://extensions/</code>. Включите режим разработчика и загрузите папку. В локальной панели создайте приглашение, вставьте его в виджет и нажмите «Подключиться». Когда виджет в сети, можно нажать «Проверить только виджет» в локальной панели.'],
+ 'widget'=>['2. Подключите рабочее место','В локальной панели создайте приглашение, вставьте его в установленный виджет и нажмите «Подключиться».'],
  'android'=>['3. Подключите телефон','Скачайте файл .apk на телефон и откройте его для установки. Установите локальный сертификат, отсканируйте QR-код из локальной панели и разрешите приложению определять звонки. В панели сохраните маршрут на рабочее место и нажмите «Проверить маршрут и отправить звонок».'],
 ];
 $storeLinks=[];
-$chromeId=getenv('CB_CHROME_STORE_ID')?:'';
-if(preg_match('/^[a-p]{32}$/D',$chromeId)){
- $storeLinks['widget']=['https://chromewebstore.google.com/detail/'.$chromeId,'Установить из Chrome Web Store'];
- $steps['widget'][1]='Откройте карточку магазина в Chrome или Яндекс Браузере и установите расширение. В локальной панели создайте приглашение, вставьте его в виджет и нажмите «Подключиться».';
+$operaUrl=operaAddonUrl();
+if($operaUrl!==null){
+ $storeLinks['widget']=[$operaUrl,'Установить в Яндекс Браузер'];
 }
 if(getenv('CB_RUSTORE_ENABLED')==='1'){
  $storeLinks['android']=['https://www.rustore.ru/catalog/app/ru.callbridge.app','Установить из RuStore'];
@@ -66,7 +65,15 @@ foreach($steps as $key=>[$title,$instruction]){
   [$url,$label]=$storeLinks[$key];
   $html.='<p><a class="btn" href="'.h($url).'">'.h($label).'</a></p>';
  }
- if($package)$html.='<p>'.pilotDownloadButton($key).'</p>';
+ if($package){
+  if($key==='widget'){
+   $html.='<p>'.pilotDownloadButton($key,'Скачать ZIP с рубота.рф').'</p><details>'
+    .'<summary>Установить из ZIP</summary><p>Распакуйте архив в постоянную папку. Для Chrome откройте <code>chrome://extensions/</code>, для Edge — <code>edge://extensions/</code>, для Яндекс Браузера — <code>browser://extensions/</code>. Включите режим разработчика, нажмите «Загрузить распакованное расширение» и выберите папку виджета.</p>'
+    .'<p>Для обновления скачайте новый ZIP, замените файлы в той же папке и нажмите «Обновить» на странице расширений.</p></details>';
+  }else{
+   $html.='<p>'.pilotDownloadButton($key).'</p>';
+  }
+ }
  elseif(!isset($storeLinks[$key]))$html.='<p class="notice">Пакет ещё не размещён.</p>';
  $html.='</article>';
 }

@@ -16,7 +16,7 @@ function cbHostConfig(): void {
  putenv('CB_DB_USER=u3592131_callbridge_user');
  putenv('CB_PUBLIC_ORIGIN=https://xn--80ab3bgmd.xn--p1ai');
  putenv('CB_MAIL_FROM=');
- foreach(['chrome-store-id.txt'=>'CB_CHROME_STORE_ID','rustore-enabled'=>'CB_RUSTORE_ENABLED'] as $name=>$env){
+ foreach(['opera-addon-slug.txt'=>'CB_OPERA_ADDON_SLUG','rustore-enabled'=>'CB_RUSTORE_ENABLED'] as $name=>$env){
   $file=$dir.'/'.$name;
   putenv($env.'=');
   if(is_file($file)&&!is_link($file)&&(fileperms($file)&0077)===0&&filesize($file)<=64){

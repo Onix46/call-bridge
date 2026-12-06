@@ -2,13 +2,19 @@
 declare(strict_types=1);
 require_once __DIR__.'/PilotPackages.php';
 
-function pilotDownloadButton(string $kind): string {
- $label = match ($kind) {
+function pilotDownloadButton(string $kind, ?string $label=null): string {
+ $label ??= match ($kind) {
   'windows' => 'Скачать установщик Windows (.exe)',
   'android' => 'Скачать приложение Android (.apk)',
   'widget' => 'Скачать виджет (.zip)',
  };
  return '<a class="btn" href="/account/start?package='.$kind.'">'.h($label).'</a>';
+}
+
+function operaAddonUrl(): ?string {
+ $slug=getenv('CB_OPERA_ADDON_SLUG')?:'';
+ if(!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/D',$slug))return null;
+ return 'https://addons.opera.com/extensions/details/'.$slug.'/';
 }
 
 function onboardingSteps(): array {
@@ -50,9 +56,15 @@ function onboardingView(array $status, bool $verified, bool $active): string {
    $html .= '<p>Для начала настройки нужна действующая подписка.</p><p><a href="/account/billing">Проверить подписку</a></p>';
   } else {
    [$label, $hint] = $steps[$next];
+   $hasWidgetStore = $next === 'widget' && operaAddonUrl() !== null;
+   if ($hasWidgetStore) {
+    $hint = 'Выберите способ установки для своего браузера. Затем вставьте в виджет приглашение рабочего места из локальной панели и нажмите «Подключиться».';
+   }
    $html .= '<h3>'.h($label).'</h3><p>'.h($hint).'</p>';
    $package = ['server'=>'windows', 'widget'=>'widget', 'android'=>'android'][$next] ?? null;
-   if ($package) {
+   if ($hasWidgetStore) {
+    $html .= '<p><a class="btn" href="/account/start#widget">Способы установки виджета</a></p>';
+   } elseif ($package) {
     $packages = new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
     $html .= $packages->getApproved($package)
      ? '<p>'.pilotDownloadButton($package).'</p>'
