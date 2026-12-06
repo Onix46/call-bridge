@@ -214,6 +214,25 @@ async function renderDisplaySettings(){
  }));
 }
 
+function bitrixCardLink(call, fields){
+ const identity=fields.find(field=>field.id==='bitrix24:id'||field.id==='bitrix24:lead-id');
+ if(!identity)return null;
+ const {id:fieldId,value:id}=identity;
+ const entity=fieldId==='bitrix24:id'?'contact':'lead';
+ const card=call.clients?.find(item=>item.fields?.some(field=>field.id===fieldId&&field.value===id));
+ if(typeof card?.crmUrl!=='string')return null;
+ let url;
+ try{url=new URL(card.crmUrl);}catch{return null;}
+ if(!url||url.protocol!=='https:'||url.port||url.username||url.password||url.search||url.hash||
+    !/^[a-z0-9][a-z0-9-]*\.bitrix24\.(?:ru|com)$/.test(url.hostname)||
+    !/^[1-9]\d{0,14}$/.test(id)||url.pathname!=='/crm/'+entity+'/details/'+id+'/')return null;
+ const link=node('a','Открыть в Битрикс24');
+ link.href=url.href;
+ link.target='_blank';
+ link.rel='noopener noreferrer';
+ return link;
+}
+
 async function render(){
  const [{calls=[],chatCards,chatPeers=[]},{callDisplay}]=await Promise.all([
   chrome.storage.session.get(['calls','chatCards','chatPeers']),chrome.storage.local.get('callDisplay')
@@ -233,6 +252,8 @@ async function render(){
   for(const client of fields.clients){
    const details=node('div',undefined,'client');
    details.append(...client.map(callField));
+   const link=bitrixCardLink(call,client);
+   if(link)details.append(link);
    if(chatCards&&windowMode==='full'){
     const phone=fields.basic.find(field=>field.id==='phone');
     const share=shareClientCard(phone?[phone,...client]:client,chatPeers.filter(peer=>!peer.group));

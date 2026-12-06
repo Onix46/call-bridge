@@ -1,7 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Call Bridge Widget",
-  "version": "0.57.0",
+  "description": "Уведомления о SIM-звонках и карточки клиентов через локальный шлюз Call Bridge.",
+  "homepage_url": "https://xn--80ab3bgmd.xn--p1ai/",
+  "version": "0.60.0",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",

@@ -8,8 +8,8 @@ import {randomBytes} from 'node:crypto';
 import {changeConfig} from './admin-config.mjs';
 import {sameToken} from './routing.mjs';
 import {maxExcelBytes} from './clients.mjs';
-export function startAdmin(getConfig,applyConfig,clients,pairing,license,publishClientFields){
- let activating=false, excelBusy=false;
+export function startAdmin(getConfig,applyConfig,clients,crm,pairing,license,publishClientFields){
+ let activating=false, excelBusy=false, crmBusy=false;
  const secret=randomBytes(32).toString('hex');
  const origin='http://127.0.0.1:8766';
  const html=readFileSync(new URL('./admin.html',import.meta.url),'utf8');
@@ -72,6 +72,15 @@ export function startAdmin(getConfig,applyConfig,clients,pairing,license,publish
  if(req.url==='/activate'){
  if(activating)return send(409,{error:'Активация уже выполняется'});
  activating=true;try{return send(200,await license.activate(action.code));}finally{activating=false;}
+ }
+ if(req.url==='/crm-config'){
+  if(crmBusy)return send(409,{error:'Дождитесь окончания настройки Битрикс24.'});
+  crmBusy=true;
+  try {
+   const status=action.webhook===null?crm.disable():await crm.save(action.webhook);
+   publishClientFields();
+   return send(200,status);
+  } finally {crmBusy=false;}
  }
  if(req.url==='/config')return send(200,getConfig());
  if(req.url==='/workstation-invite'){

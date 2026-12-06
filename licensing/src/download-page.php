@@ -4,7 +4,7 @@ require_once __DIR__.'/PilotPackages.php';
 $id=requireAccount();
 $pdo=db();
 require_once __DIR__.'/OwnerAdmin.php';
-if(getenv('CB_OWNER_ENABLED')!=='1'||!(new OwnerAdmin($pdo))->allowed($id)||!(new AuthSecurity($pdo))->state($id)['verified_at']){http_response_code(403);page('Доступ ограничен','<h1>Пилотные загрузки закрыты</h1>');}
+if(getenv('CB_OWNER_ENABLED')!=='1'||!(new OwnerAdmin($pdo))->allowed($id)||!(new AuthSecurity($pdo))->state($id)['verified_at']){http_response_code(403);page('Доступ ограничен','<h1>Управление загрузками закрыто</h1>');}
 if((int)($_SESSION['owner_mfa_until']??0)<=time())go('/owner');
 require_once __DIR__.'/PilotImport.php';
 require_once __DIR__.'/PilotReadiness.php';
@@ -29,7 +29,7 @@ if($kind!==null){
  session_write_close();
  header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="'.$r['filename'].'"');header('Content-Length: '.$r['bytes']);header('Cache-Control: private, no-store');fpassthru($f);fclose($f);exit;
 }
-$html='<h1>Пилотные загрузки</h1><p>Только для владельца. Тестовые сборки, не коммерческий релиз.</p>'.($message!==''?'<p class="notice">'.h($message).'</p>':(isset($_GET['imported'])?'<p class="notice">Пакет проверен и размещён.</p>':'')).'<div class="grid">';
+$html='<h1>Управление загрузками</h1><p>Размещение и проверка установочных пакетов.</p>'.($message!==''?'<p class="notice">'.h($message).'</p>':(isset($_GET['imported'])?'<p class="notice">Пакет проверен и размещён.</p>':'')).'<div class="grid">';
 $html.='</div><section><h2>Готовность хостинга</h2><p>ZIP: '.($ready['zip']?'доступен':'не подключён').' · Хранилище: '.($ready['storage']?'доступно':'недоступно').' · Загрузка файлов: '.($ready['uploads']?'включена':'выключена').'</p><p>Допустимый размер архива: '.h(number_format($ready['limit']/1048576,1,',',' ')).' МБ.</p></section><div class="grid">';
 foreach(PilotPackages::TYPES as $k=>[$title,$platform,$filename]){
  $r=$packages->get($k);
@@ -41,5 +41,5 @@ foreach(PilotPackages::TYPES as $k=>[$title,$platform,$filename]){
  $archiveLink=isset($a['id'])?'<p><a href="https://github.com/Onix46/call-bridge/actions/artifacts/'.$a['id'].'">Скачать архив из GitHub Actions</a> (нужен доступ к репозиторию).</p>':'';
  $html.='<details><summary>Разместить утвержденный архив</summary>'.$archiveLink.'<form method="post" enctype="multipart/form-data" action="/account/downloads">'.csrf().'<input type="hidden" name="kind" value="'.h($k).'"><label>Утвержденный ZIP<input type="file" name="archive" accept=".zip,application/zip" required></label><button'.($canImport?'':' disabled').'>Проверить и разместить</button></form>'.($canImport?'':'<p class="notice">Настройки хостинга пока не позволяют импортировать этот архив.</p>').'</details></article>';
 }
-page('Пилотные загрузки',$html.'</div><p><a href="/owner">Управление сервисом</a></p>');
+page('Управление загрузками',$html.'</div><p><a href="/owner">Управление сервисом</a></p>');
 

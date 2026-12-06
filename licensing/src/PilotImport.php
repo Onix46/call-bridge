@@ -130,7 +130,7 @@ final class PilotImport {
      throw new DomainException('Некорректный путь в архиве.');
     }
     if(($kind==='windows'&&preg_match('~(?:^|/)CallBridge-Setup-[0-9.]+-x64\.exe$~D',$name))||
-       ($kind==='android'&&preg_match('~(?:^|/)app-debug\.apk$~D',$name)))$matches[]=$entry;
+       ($kind==='android'&&preg_match('~(?:^|/)app-(?:debug|release)\.apk$~D',$name)))$matches[]=$entry;
    }
    if($kind==='widget') {
     if(!copy($archive,$payload))throw new RuntimeException('Copy failed');
