@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -43,6 +44,13 @@ internal static class CallBridgeTray
         private readonly ToolStripMenuItem status;
         private readonly ToolStripMenuItem open;
         private readonly ToolStripMenuItem copyLink;
+        private readonly ToolStripMenuItem update;
+        private DateTime nextUpdateCheck = DateTime.UtcNow.AddSeconds(20);
+        private volatile bool updateCheckRunning;
+        private volatile string availableVersion;
+        private string announcedVersion;
+
+        private const string ReleaseOrigin = "https://xn--80ab3bgmd.xn--p1ai";
         private readonly System.Windows.Forms.Timer timer;
         private readonly object logLock = new object();
         private Process gateway;
@@ -55,9 +63,11 @@ internal static class CallBridgeTray
             status = new ToolStripMenuItem("Запуск шлюза…") { Enabled = false };
             open = new ToolStripMenuItem("Открыть локальную панель", null, (s, e) => RequestPanel()) { Enabled = false };
             copyLink = new ToolStripMenuItem("Скопировать ссылку на локальную панель", null, (s, e) => CopyPanelLink()) { Enabled = false };
+            update = new ToolStripMenuItem("Обновление Call Bridge", null,
+                (s, e) => OpenTarget(ReleaseOrigin + "/account/start#windows")) { Visible = false };
             menu = new ContextMenuStrip();
             menu.Items.AddRange(new ToolStripItem[] {
-                status, open, copyLink, new ToolStripSeparator(),
+                status, open, copyLink, update, new ToolStripSeparator(),
                 new ToolStripMenuItem("Журнал запуска", null, (s, e) => OpenLog()),
                 new ToolStripMenuItem("Перезапустить шлюз", null, (s, e) => StartGateway()),
                 new ToolStripMenuItem("Выход", null, (s, e) => ExitThread())
@@ -68,10 +78,58 @@ internal static class CallBridgeTray
             };
             icon.DoubleClick += (s, e) => RequestPanel();
             timer = new System.Windows.Forms.Timer { Interval = 250 };
-            timer.Tick += (s, e) => RefreshStatus();
+            timer.Tick += (s, e) => { RefreshStatus(); RefreshUpdate(); };
             openWhenReady = openOnStart;
             StartGateway();
             timer.Start();
+        }
+
+        private void RefreshUpdate()
+        {
+            if (DateTime.UtcNow >= nextUpdateCheck && !updateCheckRunning)
+            {
+                nextUpdateCheck = DateTime.UtcNow.AddHours(8);
+                updateCheckRunning = true;
+                ThreadPool.QueueUserWorkItem(ignored => CheckForUpdate());
+            }
+            string version = availableVersion;
+            if (version == announcedVersion) return;
+            announcedVersion = version;
+            update.Visible = version != null;
+            if (version == null) return;
+
+            update.Text = "Скачать обновление " + version;
+            icon.ShowBalloonTip(5000, "Call Bridge Server",
+                "Доступно обновление " + version + ". Откройте меню значка Call Bridge.", ToolTipIcon.Info);
+        }
+
+        private void CheckForUpdate()
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(ReleaseOrigin + "/v1/windows-version");
+                request.AllowAutoRedirect = false;
+                request.Timeout = 5000;
+                request.ReadWriteTimeout = 5000;
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                {
+                    if (response.StatusCode != HttpStatusCode.OK) return;
+                    var buffer = new char[64];
+                    int size = reader.ReadBlock(buffer, 0, buffer.Length);
+                    if (size == buffer.Length) return;
+                    Match match = Regex.Match(new string(buffer, 0, size),
+                        @"\A\s*\{\s*""version""\s*:\s*""([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})""\s*\}\s*\z");
+                    if (!match.Success) return;
+                    string candidate = match.Groups[1].Value;
+                    Version latest;
+                    if (!Version.TryParse(candidate + ".0", out latest)) return;
+                    availableVersion = latest > typeof(CallBridgeTray).Assembly.GetName().Version ? candidate : null;
+                }
+            }
+            catch (WebException) {}
+            catch (IOException) {}
+            finally { updateCheckRunning = false; }
         }
 
         private string LogPath { get { return Path.Combine(dataDirectory, "gateway-startup.log"); } }
