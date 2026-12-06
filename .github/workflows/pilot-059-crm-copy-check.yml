@@ -1,0 +1,22 @@
+name: Verify vendor-neutral CRM site
+on:
+  push:
+    branches: [build/android-0523]
+    paths: [.github/workflows/pilot-059-crm-copy-check.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cd82dc3b648a5c4b34df63b53c8405aa3f4008ea
+          persist-credentials: false
+      - run: |
+          php -l licensing/public/site.php
+          php -r '$_SERVER["HTTPS"]="on"; $_SERVER["REQUEST_METHOD"]="GET"; $_SERVER["REQUEST_URI"]="/"; require "licensing/public/site.php";' > /tmp/cb-home.html
+          grep -Fq 'Как подключить свою CRM?' /tmp/cb-home.html
+          grep -Fq 'Для других CRM требуется отдельная интеграция.' /tmp/cb-home.html
+          ! grep -Eiq 'битрикс|bitrix' /tmp/cb-home.html
