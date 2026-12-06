@@ -1,0 +1,34 @@
+name: Android 0.53.0 release candidate
+on:
+  push:
+    branches: [build/android-060]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 587fcbfed60ea16acd4e2809fb356786c965d9ce
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build unsigned release APK
+        run: |
+          gradle -p android assembleRelease
+          mkdir artifact
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk artifact/CallBridge-Android-0.53.0-unsigned.apk
+          git rev-parse HEAD > artifact/SOURCE-COMMIT
+          (cd artifact && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CallBridge-Android-0.53.0-unsigned
+          path: artifact/
+          if-no-files-found: error
