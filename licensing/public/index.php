@@ -17,16 +17,19 @@ function bearerToken(): string {
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
-if($path==='/v1/widget-version'){
+if(in_array($path,['/v1/widget-version','/v1/windows-version'],true)){
  if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');reply(405,[]);}
- header('Access-Control-Allow-Origin: *');
+ $widget=$path==='/v1/widget-version';
+ if($widget)header('Access-Control-Allow-Origin: *');
  require_once __DIR__.'/../src/PilotPackages.php';
  $packages=new PilotPackages(getenv('CB_PILOT_PACKAGES_DIR')?:'');
- $package=$packages->getApproved('widget');
+ $package=$packages->getApproved($widget?'widget':'windows');
  if(!$package)reply(404,[]);
- $file=$packages->openVerified($package);
- if(!$file)reply(503,[]);
- fclose($file);
+ if($widget){
+  $file=$packages->openVerified($package);
+  if(!$file)reply(503,[]);
+  fclose($file);
+ }
  reply(200,['version'=>$package['version']]);
 }
 if($path==='/v1/installation/account'){

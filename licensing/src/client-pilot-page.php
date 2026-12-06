@@ -47,11 +47,27 @@ $steps=[
  'widget'=>['2. Подключите рабочее место','Распакуйте ZIP в постоянную папку. Введите в адресной строке Яндекс Браузера <code>browser://extensions/</code>, Chrome <code>chrome://extensions/</code> или Edge <code>edge://extensions/</code>. Включите режим разработчика и загрузите папку. В локальной панели создайте приглашение, вставьте его в виджет и нажмите «Подключиться». Когда виджет в сети, можно нажать «Проверить только виджет» в локальной панели.'],
  'android'=>['3. Подключите телефон','Скачайте файл .apk на телефон и откройте его для установки. Установите локальный сертификат, отсканируйте QR-код из локальной панели и разрешите приложению определять звонки. В панели сохраните маршрут на рабочее место и нажмите «Проверить маршрут и отправить звонок».'],
 ];
+$storeLinks=[];
+$chromeId=getenv('CB_CHROME_STORE_ID')?:'';
+if(preg_match('/^[a-p]{32}$/D',$chromeId)){
+ $storeLinks['widget']=['https://chromewebstore.google.com/detail/'.$chromeId,'Установить из Chrome Web Store'];
+ $steps['widget'][1]='Откройте карточку магазина в Chrome или Яндекс Браузере и установите расширение. В локальной панели создайте приглашение, вставьте его в виджет и нажмите «Подключиться».';
+}
+if(getenv('CB_RUSTORE_ENABLED')==='1'){
+ $storeLinks['android']=['https://www.rustore.ru/catalog/app/ru.callbridge.app','Установить из RuStore'];
+ $steps['android'][1]='Установите приложение из RuStore. Установите локальный сертификат, отсканируйте QR-код из локальной панели и разрешите приложению определять звонки. В панели сохраните и проверьте маршрут.';
+}
+
 $html='<h1>Начало работы с Call Bridge</h1><p>Подписка активна. Установите три компонента и проверьте маршрут звонка в вашей локальной сети.</p><div class="grid">';
 foreach($steps as $key=>[$title,$instruction]){
  $package=$packages->getApproved($key);
  $html.='<article id="'.h($key).'"><h2>'.h($title).'</h2><p>'.$instruction.'</p>';
- $html.=$package?'<p>'.pilotDownloadButton($key).'</p>':'<p class="notice">Пакет ещё не размещён.</p>';
+ if(isset($storeLinks[$key])){
+  [$url,$label]=$storeLinks[$key];
+  $html.='<p><a class="btn" href="'.h($url).'">'.h($label).'</a></p>';
+ }
+ if($package)$html.='<p>'.pilotDownloadButton($key).'</p>';
+ elseif(!isset($storeLinks[$key]))$html.='<p class="notice">Пакет ещё не размещён.</p>';
  $html.='</article>';
 }
 $html.=<<<'HTML'

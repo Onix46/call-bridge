@@ -16,6 +16,13 @@ function cbHostConfig(): void {
  putenv('CB_DB_USER=u3592131_callbridge_user');
  putenv('CB_PUBLIC_ORIGIN=https://xn--80ab3bgmd.xn--p1ai');
  putenv('CB_MAIL_FROM=');
+ foreach(['chrome-store-id.txt'=>'CB_CHROME_STORE_ID','rustore-enabled'=>'CB_RUSTORE_ENABLED'] as $name=>$env){
+  $file=$dir.'/'.$name;
+  putenv($env.'=');
+  if(is_file($file)&&!is_link($file)&&(fileperms($file)&0077)===0&&filesize($file)<=64){
+   putenv($env.'='.trim((string)file_get_contents($file)));
+  }
+ }
  foreach(['CB_OPEN_REGISTRATION','CB_OWNER_ENABLED','CB_MAIL_ENABLED','CB_TRIAL_ENABLED','CB_BILLING_TEST_ENABLED','CB_DEVICE_ACTIVATION_ENABLED'] as $flag)putenv($flag.'=0');
  // Enable owner access only after local enrollment.
  $marker=$dir.'/owner-enabled';
