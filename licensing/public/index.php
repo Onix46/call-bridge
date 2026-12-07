@@ -17,6 +17,26 @@ function bearerToken(): string {
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if(!str_starts_with($path,'/v1/')){require __DIR__.'/site.php';exit;}
 header('Content-Type: application/json');
+if($path==='/v1/billing/yookassa'){
+ if($_SERVER['REQUEST_METHOD']!=='POST'){header('Allow: POST');reply(405,[]);}
+ if(!getenv('CB_YOOKASSA_LIVE_CONFIG'))reply(404,[]);
+ require_once __DIR__.'/../src/YooKassaCheckout.php';
+ $raw=file_get_contents('php://input',false,null,0,16385);
+ if($raw===false||strlen($raw)>16384)reply(413,[]);
+ try{
+  $notice=json_decode($raw,true,12,JSON_THROW_ON_ERROR);
+  $event=$notice['event']??null;
+  $paymentId=$notice['object']['id']??null;
+  if(($notice['type']??null)!=='notification'||!YooKassaCheckout::validId($paymentId)
+     ||!in_array($event,['payment.succeeded','payment.canceled'],true))reply(400,[]);
+  $db=new PDO(getenv('CB_DB_DSN'),getenv('CB_DB_USER'),getenv('CB_DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+  $checkout=YooKassaCheckout::configured($db);
+  if($checkout===null)reply(503,[]);
+  $checkout->notify($paymentId,$event);
+  reply(200,[]);
+ }catch(JsonException $e){reply(400,[]);}
+ catch(Throwable $e){error_log('Call Bridge: YooKassa notification verification failed.');reply(503,[]);}
+}
 if(in_array($path,['/v1/widget-version','/v1/windows-version'],true)){
  if($_SERVER['REQUEST_METHOD']!=='GET'){header('Allow: GET');reply(405,[]);}
  $widget=$path==='/v1/widget-version';

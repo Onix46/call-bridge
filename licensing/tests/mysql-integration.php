@@ -45,6 +45,51 @@ $upgradeReview=$billing->preview($a,3,0);
 $upgrade=$billing->create($a,id(),3,0,$upgradeReview);
 check($upgrade['amount']>0&&$upgrade['amount']===$upgradeReview['amount'],'upgrade keeps the reviewed prorated price');
 check($billing->confirmTest($upgrade['id'],'evt2','pay2',$upgrade['amount'],'RUB')==='paid','upgrade confirmed');check(sub($db,$a)===[3,$after[1]],'upgrade preserves expiry');
+require_once __DIR__.'/../src/YooKassaCheckout.php';
+denied(fn()=>$billing->preview($b,1,1,'live'),'live billing starts disabled');
+putenv('CB_BILLING_LIVE_ENABLED=1');
+$checkoutOrder=$billing->create($b,id(),1,1,$billing->preview($b,1,1,'live'),'live');
+$checkoutId=$checkoutOrder['id'];
+$paymentId=id();
+$payment=[
+ 'id'=>$paymentId,'test'=>false,'status'=>'pending','paid'=>false,
+ 'recipient'=>['account_id'=>'123456'],'metadata'=>['callbridge_order_id'=>$checkoutId],
+ 'amount'=>['value'=>'299.00','currency'=>'RUB'],
+ 'confirmation'=>['confirmation_url'=>'https://yoomoney.ru/checkout/example'],
+];
+$calls=[];$lost=true;
+$request=static function(string $path,?array $payload=null,?string $key=null)use(&$payment,&$calls,&$lost):array{
+ $calls[]=[$path,$payload,$key];
+ if($lost){$lost=false;throw new RuntimeException('Simulated network failure');}
+ return $payment;
+};
+$checkout=new YooKassaCheckout($db,'123456',7,'service','https://example.invalid/account/billing',$request);
+denied(fn()=>$checkout->open($a,$checkoutId),'cannot open another customer’s checkout');
+try{$checkout->open($b,$checkoutId);throw new LogicException('Expected network failure');}catch(RuntimeException $e){check($e->getMessage()==='Simulated network failure','network failure leaves checkout retryable');}
+check($checkout->open($b,$checkoutId)['url']==='https://yoomoney.ru/checkout/example','live checkout returns provider payment page');
+check($calls[0]===$calls[1]&&$calls[1][2]===$checkoutId,'payment creation retries the original body with the same idempotency key');
+check($calls[1][1]['receipt']['items'][0]['amount']===$payment['amount']
+ &&$calls[1][1]['receipt']['items'][0]['vat_code']===7
+ &&$calls[1][1]['receipt']['customer']['email']===$b.'@example.invalid','receipt matches the order and uses the configured VAT and verified account email');
+try{$checkout->notify($paymentId,'payment.succeeded');throw new LogicException('Expected pending payment rejection');}
+catch(RuntimeException $e){check(sub($db,$b)===[0,0],'webhook alone cannot activate an unpaid order');}
+$payment['status']='succeeded';$payment['paid']=true;$payment['captured_at']=gmdate('Y-m-d\TH:i:s\Z');
+$payment['test']=true;
+try{$checkout->notify($paymentId,'payment.succeeded');throw new LogicException('Expected test payment rejection');}
+catch(RuntimeException $e){check(sub($db,$b)===[0,0],'live order cannot be paid with a sandbox response');}
+$payment['test']=false;
+$payment['amount']['value']='298.00';
+try{$checkout->notify($paymentId,'payment.succeeded');throw new LogicException('Expected incorrect amount rejection');}
+catch(RuntimeException $e){check(sub($db,$b)===[0,0],'different payment amount cannot activate a subscription');}
+$payment['amount']['value']='299.00';
+// Pausing new payments must not block settlement for an already issued checkout.
+putenv('CB_BILLING_LIVE_ENABLED=0');
+$checkout->notify($paymentId,'payment.succeeded');
+$paidSub=sub($db,$b);
+check($paidSub[0]===1&&$paidSub[1]>time(),'verified live payment grants the purchased subscription while checkout is paused');
+$checkout->notify($paymentId,'payment.succeeded');
+check(sub($db,$b)===$paidSub,'repeated live notification does not extend the subscription twice');
+$db->prepare('UPDATE subscriptions SET seat_limit=0,valid_until=0 WHERE account_id=?')->execute([$b]);
 $device=new DeviceActivation($db);$verifier=bin2hex(random_bytes(32));$request=$device->begin(hash('sha256',$verifier));check($device->poll($request,$verifier)===null,'device waits for approval');denied(fn()=>$device->poll($request,str_repeat('0',64)),'wrong verifier denied');denied(fn()=>$device->approve($request,$b),'inactive account cannot approve');$device->approve($request,$a);denied(fn()=>$device->approve($request,$a),'duplicate approval denied');$di=$device->poll($request,$verifier);check(is_array($di)&&strlen($di['token'])===64,'device installation issued');denied(fn()=>$device->poll($request,$verifier),'device exchange single use');$expired=$device->begin(hash('sha256',$verifier));$db->prepare('UPDATE device_activation SET expires_at=0 WHERE id=?')->execute([$expired]);denied(fn()=>$device->poll($expired,$verifier),'expired device request denied');
 $wizard=new Onboarding($db);
 $now=time();

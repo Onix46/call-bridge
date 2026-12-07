@@ -16,7 +16,10 @@ function cbHostConfig(): void {
  putenv('CB_DB_USER=u3592131_callbridge_user');
  putenv('CB_PUBLIC_ORIGIN=https://xn--80ab3bgmd.xn--p1ai');
  putenv('CB_MAIL_FROM=');
- foreach(['CB_OPEN_REGISTRATION','CB_OWNER_ENABLED','CB_MAIL_ENABLED','CB_TRIAL_ENABLED','CB_BILLING_TEST_ENABLED','CB_DEVICE_ACTIVATION_ENABLED'] as $flag)putenv($flag.'=0');
+ foreach(['CB_OPEN_REGISTRATION','CB_OWNER_ENABLED','CB_MAIL_ENABLED','CB_TRIAL_ENABLED','CB_BILLING_TEST_ENABLED','CB_BILLING_LIVE_ENABLED','CB_DEVICE_ACTIVATION_ENABLED'] as $flag)putenv($flag.'=0');
+ putenv('CB_YOOKASSA_LIVE_CONFIG='.$dir.'/yookassa-live.json');
+ $payments=$dir.'/yookassa-live-enabled';
+ if(is_file($payments)&&!is_link($payments)&&(fileperms($payments)&0077)===0&&trim((string)file_get_contents($payments))==='1')putenv('CB_BILLING_LIVE_ENABLED=1');
  // Enable owner access only after local enrollment.
  $marker=$dir.'/owner-enabled';
  if(is_file($marker)&&!is_link($marker)&&(fileperms($marker)&0077)===0&&trim((string)file_get_contents($marker))==='1'){
