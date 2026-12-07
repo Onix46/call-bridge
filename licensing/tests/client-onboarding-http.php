@@ -228,6 +228,26 @@ function checkClientOnboardingHttp(PDO $db): void {
    'HTTP verification accepts a pasted label, capitals, and wrapped code');
   check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$latest[1]])[0] === 200, 'HTTP verification code cannot be reused');
   check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
+  $billingPath = '/account/billing';
+  [, $billingPage] = $request($billingPath);
+  $reviewForm = ['csrf'=>$csrf($billingPage),'billing_action'=>'review','seats'=>2,'periods'=>1];
+  [$status,$firstReview] = $request($billingPath,$reviewForm);
+  check($status === 200 && str_contains($firstReview,'598,00 ₽') && !str_contains($firstReview,'Ожидает подтверждения'),
+   'HTTP billing shows the total before creating an order');
+  check(preg_match('/name="order_id" value="([^"]+)"/',$firstReview,$firstOrder) === 1,'HTTP first quote has a confirmation ID');
+  [, $secondReview] = $request($billingPath,array_replace($reviewForm,['periods'=>2]));
+  check(str_contains($secondReview,'1 196,00 ₽') && preg_match('/name="order_id" value="([^"]+)"/',$secondReview,$secondOrder) === 1,
+   'HTTP different billing choice updates the total');
+  $createForm = ['csrf'=>$csrf($secondReview),'billing_action'=>'create','order_id'=>$firstOrder[1]];
+  [, $oldReview] = $request($billingPath,$createForm);
+  check(str_contains($oldReview,'Расчёт недоступен') && !str_contains($oldReview,'Ожидает подтверждения'),
+   'HTTP stale tab cannot confirm a different reviewed order');
+  $createForm['order_id'] = $secondOrder[1];
+  [$status,,$location] = $request($billingPath,$createForm);
+  check($status === 303 && $location === $billingPath,'HTTP submits the reviewed order');
+  [, $duplicate] = $request($billingPath,$createForm);
+  check(substr_count($duplicate,'Ожидает подтверждения') === 1 && str_contains($duplicate,'1 196,00 ₽'),
+   'HTTP repeated confirmation leaves one order at the reviewed price');
   [$status] = $request('/owner');
   check($status === 403, 'HTTP client has no owner access');
   checkPilotDownloadsHttp($request,$directory);
