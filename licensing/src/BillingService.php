@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 final class BillingService {
+ private const REVIEW_TTL=300;
  public function __construct(private PDO $db){}
  public static function quote(int $seats,int $periods,int $unit):int{
   if($seats<1||$seats>1000||$periods<1||$periods>12||$unit<1||$unit>100000000)throw new DomainException('Недопустимые параметры заказа.');
@@ -17,23 +18,57 @@ final class BillingService {
   return max($current,$now)+$periods*30*86400;
  }
  private function testEnabled():void{if(getenv('CB_BILLING_TEST_ENABLED')!=='1')throw new DomainException('Тестовые платежи выключены.');}
- public function create(string $account,string $id,int $seats,int $periods):array{
+ public function preview(string $account,int $seats,int $periods):array{
   $this->testEnabled();
-  if($seats<1||$seats>1000||$periods<0||$periods>12)throw new DomainException('Недопустимые параметры заказа.');
+  $subscription=$this->subscription($account,false);
+  return $this->orderQuote($subscription,$seats,$periods,$this->unitPrice(),time());
+ }
+ public function create(string $account,string $id,int $seats,int $periods,?array $reviewedQuote=null):array{
+  $this->testEnabled();
   $this->db->beginTransaction();
   try{
-   $q=$this->db->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=? FOR UPDATE');$q->execute([$account]);$s=$q->fetch(PDO::FETCH_ASSOC);
-   if(!$s)throw new DomainException('Подписка не найдена.');
-   $q=$this->db->prepare('SELECT verified_at FROM account_security WHERE account_id=?');$q->execute([$account]);if(!$q->fetchColumn())throw new DomainException('Подтвердите email.');
-   $now=time();$baseSeats=(int)$s['seat_limit'];$baseUntil=(int)$s['valid_until'];
-   if($periods===0){if($baseUntil<=$now||$baseSeats<1||$seats<=$baseSeats)throw new DomainException('Для докупки нужна активная подписка и больший итоговый лимит.');}
-   elseif($baseUntil>$now&&$baseSeats!==$seats)throw new DomainException('Продление возможно с текущим лимитом; для увеличения выберите докупку.');
+   $subscription=$this->subscription($account,true);
+   $now=time();
    $q=$this->db->prepare("SELECT id FROM billing_orders WHERE account_id=? AND status='pending' AND expires_at>? LIMIT 1");$q->execute([$account,$now]);if($q->fetchColumn())throw new DomainException('Уже имеется действующий неоплаченный заказ.');
-   $unit=(int)$this->db->query('SELECT monthly_price_kopecks FROM tariff_settings WHERE id=1')->fetchColumn();
-   $amount=$periods===0?self::upgradeQuote($seats-$baseSeats,$unit,$baseUntil-$now):self::quote($seats,$periods,$unit);
+   $unit=$this->unitPrice();
+   $quote=$this->orderQuote($subscription,$seats,$periods,$unit,$now);
+   if($reviewedQuote!==null){
+    $reviewedAt=$reviewedQuote['quoted_at']??0;
+    if(!is_int($reviewedAt)||$reviewedAt>$now||$reviewedAt<=$now-self::REVIEW_TTL
+       ||$reviewedQuote!==$this->orderQuote($subscription,$seats,$periods,$unit,$reviewedAt)
+       ||$reviewedQuote['active']!==$quote['active']){
+     throw new DomainException('Условия заказа изменились или расчёт устарел. Рассчитайте стоимость снова.');
+    }
+    $quote=$reviewedQuote;
+   }
+   $amount=$quote['amount'];$baseSeats=$quote['base_seats'];$baseUntil=$quote['base_until'];
    $q=$this->db->prepare("INSERT INTO billing_orders(id,account_id,seats,periods,unit_price_kopecks,amount_kopecks,currency,mode,created_at,expires_at,base_seats,base_until) VALUES(?,?,?,?,?,?,'RUB','test',?,?,?,?)");
    $q->execute([$id,$account,$seats,$periods,$unit,$amount,$now,$periods===0?min($now+1800,$baseUntil):$now+1800,$baseSeats,$baseUntil]);$this->db->commit();return ['id'=>$id,'amount'=>$amount];
   }catch(Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
+ }
+ private function subscription(string $account,bool $lock):array{
+  $q=$this->db->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=?'.($lock?' FOR UPDATE':''));
+  $q->execute([$account]);$subscription=$q->fetch(PDO::FETCH_ASSOC);
+  if(!$subscription)throw new DomainException('Подписка не найдена.');
+  $q=$this->db->prepare('SELECT verified_at FROM account_security WHERE account_id=?');
+  $q->execute([$account]);if(!$q->fetchColumn())throw new DomainException('Подтвердите email.');
+  return $subscription;
+ }
+ private function unitPrice():int{
+  return (int)$this->db->query('SELECT monthly_price_kopecks FROM tariff_settings WHERE id=1')->fetchColumn();
+ }
+ private function orderQuote(array $subscription,int $seats,int $periods,int $unit,int $now):array{
+  if($seats<1||$seats>1000||$periods<0||$periods>12)throw new DomainException('Недопустимые параметры заказа.');
+  $baseSeats=(int)$subscription['seat_limit'];$baseUntil=(int)$subscription['valid_until'];
+  $active=$baseUntil>$now&&$baseSeats>0;
+  if($periods===0){
+   if(!$active||$seats<=$baseSeats)throw new DomainException('Для докупки нужна активная подписка и больший итоговый лимит.');
+   $amount=self::upgradeQuote($seats-$baseSeats,$unit,$baseUntil-$now);
+  }else{
+   if($baseUntil>$now&&$baseSeats!==$seats)throw new DomainException('Продление возможно с текущим лимитом; для увеличения выберите докупку.');
+   $amount=self::quote($seats,$periods,$unit);
+  }
+  return ['seats'=>$seats,'periods'=>$periods,'unit'=>$unit,'amount'=>$amount,'base_seats'=>$baseSeats,'base_until'=>$baseUntil,'active'=>$active,'quoted_at'=>$now];
  }
  public function history(string $account):array{
   $q=$this->db->prepare('SELECT id,seats,periods,amount_kopecks,currency,status,mode,created_at,expires_at,paid_at FROM billing_orders WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT 100');$q->execute([$account]);return $q->fetchAll(PDO::FETCH_ASSOC);
