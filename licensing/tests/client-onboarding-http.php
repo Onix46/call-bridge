@@ -229,6 +229,19 @@ function checkClientOnboardingHttp(PDO $db): void {
   check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$latest[1]])[0] === 200, 'HTTP verification code cannot be reused');
   check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
   $billingPath = '/account/billing';
+  $q=$db->prepare('SELECT id FROM accounts WHERE email=?');
+  $q->execute([$clientEmail]);
+  $clientId=$q->fetchColumn();
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=1000 WHERE id=?')->execute([$clientId]);
+  [, $home] = $request('/');
+  [, $personalBilling] = $request($billingPath);
+  check(str_contains($home,'299 ₽ за рабочее место в месяц')&&str_contains($personalBilling,'10,00 ₽ за 30 дней'),
+   'HTTP homepage shows the base price while the customer sees their own price');
+  [, $personalReview] = $request($billingPath,[
+   'csrf'=>$csrf($personalBilling),'billing_action'=>'review','seats'=>2,'periods'=>1,
+  ]);
+  check(str_contains($personalReview,'20,00 ₽'),'HTTP review calculates the customer price');
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=NULL WHERE id=?')->execute([$clientId]);
   [, $billingPage] = $request($billingPath);
   $reviewForm = ['csrf'=>$csrf($billingPage),'billing_action'=>'review','seats'=>2,'periods'=>1];
   [$status,$firstReview] = $request($billingPath,$reviewForm);

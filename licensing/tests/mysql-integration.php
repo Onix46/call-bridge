@@ -28,6 +28,20 @@ check(sodium_crypto_sign_verify_detached(base64_decode($permit['signature']),bas
 $lease->issue($j['token'],$s2);denied(fn()=>$lease->issue($i['token'],$s3),'seat quota across installations');
 check(is_array($lease->issue($i['token'],$s1)),'existing seat renewal');
 $billing=new BillingService($db);
+$owner=new OwnerAdmin($db);
+$admin=account($db,true);
+$db->prepare('INSERT INTO owner_admins(account_id) VALUES(?)')->execute([$admin]);
+$initial=$billing->preview($b,1,1);
+denied(fn()=>$owner->setAccountPrice($b,$b,1500),'client cannot change own price');
+denied(fn()=>$owner->setAccountPrice($admin,$b,0),'zero account price rejected');
+$owner->setAccountPrice($admin,$b,1500);
+check($billing->preview($b,1,1)['amount']===1500&&$billing->unitPrice($a)===29900&&$billing->unitPrice()===29900,'personal price only applies to the selected account');
+denied(fn()=>$billing->create($b,id(),1,1,$initial),'changing the account price invalidates the previous quote');
+$owner->setTariff($admin,1000,14,2);
+check($billing->preview($b,1,1)['amount']===1500&&$billing->unitPrice($a)===1000&&$billing->unitPrice()===1000,'changing the base price preserves personal prices');
+$owner->setAccountPrice($admin,$b,null);
+check($billing->preview($b,1,1)['amount']===1000,'clearing personal price restores the current base price');
+$owner->setTariff($admin,29900,14,2);
 $review=$billing->preview($a,2,1);
 check($review['amount']===59800&&$billing->history($a)===[],'review calculates price without creating an order');
 $db->exec('UPDATE tariff_settings SET monthly_price_kopecks=39900 WHERE id=1');
@@ -48,13 +62,16 @@ check($billing->confirmTest($upgrade['id'],'evt2','pay2',$upgrade['amount'],'RUB
 require_once __DIR__.'/../src/YooKassaCheckout.php';
 denied(fn()=>$billing->preview($b,1,1,'live'),'live billing starts disabled');
 putenv('CB_BILLING_LIVE_ENABLED=1');
+$owner->setTariff($admin,1000,14,2);
 $checkoutOrder=$billing->create($b,id(),1,1,$billing->preview($b,1,1,'live'),'live');
 $checkoutId=$checkoutOrder['id'];
+check($checkoutOrder['amount']===1000,'live order at the test tariff costs 10 rubles');
+$owner->setTariff($admin,29900,14,2);
 $paymentId=id();
 $payment=[
  'id'=>$paymentId,'test'=>false,'status'=>'pending','paid'=>false,
  'recipient'=>['account_id'=>'123456'],'metadata'=>['callbridge_order_id'=>$checkoutId],
- 'amount'=>['value'=>'299.00','currency'=>'RUB'],
+ 'amount'=>['value'=>'10.00','currency'=>'RUB'],
  'confirmation'=>['confirmation_url'=>'https://yoomoney.ru/checkout/example'],
 ];
 $calls=[];$lost=true;
@@ -78,10 +95,10 @@ $payment['test']=true;
 try{$checkout->notify($paymentId,'payment.succeeded');throw new LogicException('Expected test payment rejection');}
 catch(RuntimeException $e){check(sub($db,$b)===[0,0],'live order cannot be paid with a sandbox response');}
 $payment['test']=false;
-$payment['amount']['value']='298.00';
+$payment['amount']['value']='9.00';
 try{$checkout->notify($paymentId,'payment.succeeded');throw new LogicException('Expected incorrect amount rejection');}
 catch(RuntimeException $e){check(sub($db,$b)===[0,0],'different payment amount cannot activate a subscription');}
-$payment['amount']['value']='299.00';
+$payment['amount']['value']='10.00';
 // Pausing new payments must not block settlement for an already issued checkout.
 putenv('CB_BILLING_LIVE_ENABLED=0');
 $checkout->notify($paymentId,'payment.succeeded');

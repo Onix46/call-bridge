@@ -47,7 +47,7 @@ if($method==='POST'){
   }
  }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){$error='Не удалось завершить действие. Проверьте историю заказов или повторите позже.';}
 }elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
-$unit=(int)$pdo->query('SELECT monthly_price_kopecks FROM tariff_settings WHERE id=1')->fetchColumn();
+$unit=$billing->unitPrice($id);
 $fmt=fn(int $n)=>number_format($n/100,2,',',' ').' ₽';
 $html='<h1>Подписка и заказы</h1><p><a href="/account">Вернуться в кабинет</a></p>'.($liveBilling?'':($testBilling?'<p class="notice">Тестовый режим. Реальные платежи не принимаются. Один расчётный период — 30 дней.</p>':'<p class="notice">Онлайн-оплата пока недоступна.</p>'));
 if($error!=='')$html.='<p class="notice">'.h($error).'</p>';

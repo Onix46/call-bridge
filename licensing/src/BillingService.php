@@ -25,7 +25,7 @@ final class BillingService {
  public function preview(string $account,int $seats,int $periods,string $mode='test'):array{
   $this->modeEnabled($mode);
   $subscription=$this->subscription($account,false);
-  return $this->orderQuote($subscription,$seats,$periods,$this->unitPrice(),time());
+  return $this->orderQuote($subscription,$seats,$periods,$this->unitPrice($account),time());
  }
  public function create(string $account,string $id,int $seats,int $periods,?array $reviewedQuote=null,string $mode='test'):array{
   $this->modeEnabled($mode);
@@ -35,7 +35,7 @@ final class BillingService {
    $subscription=$this->subscription($account,true);
    $now=time();
    $q=$this->db->prepare("SELECT id FROM billing_orders WHERE account_id=? AND mode=? AND status='pending' AND expires_at>? LIMIT 1");$q->execute([$account,$mode,$now]);if($q->fetchColumn())throw new DomainException('Уже имеется действующий неоплаченный заказ.');
-   $unit=$this->unitPrice();
+   $unit=$this->unitPrice($account,true);
    $quote=$this->orderQuote($subscription,$seats,$periods,$unit,$now);
    if($reviewedQuote!==null){
     $reviewedAt=$reviewedQuote['quoted_at']??0;
@@ -59,8 +59,11 @@ final class BillingService {
   $q->execute([$account]);if(!$q->fetchColumn())throw new DomainException('Подтвердите email.');
   return $subscription;
  }
- private function unitPrice():int{
-  return (int)$this->db->query('SELECT monthly_price_kopecks FROM tariff_settings WHERE id=1')->fetchColumn();
+ public function unitPrice(?string $account=null,bool $lock=false):int{
+  $q=$this->db->prepare('SELECT COALESCE(a.monthly_price_override_kopecks,t.monthly_price_kopecks)'
+   .' FROM tariff_settings t LEFT JOIN accounts a ON a.id=? WHERE t.id=1'.($lock?' LOCK IN SHARE MODE':''));
+  $q->execute([$account]);
+  return (int)$q->fetchColumn();
  }
  private function orderQuote(array $subscription,int $seats,int $periods,int $unit,int $now):array{
   if($seats<1||$seats>1000||$periods<0||$periods>12)throw new DomainException('Недопустимые параметры заказа.');
