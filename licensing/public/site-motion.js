@@ -1,4 +1,8 @@
 'use strict';
+
+const paymentDestination = document.querySelector('#payment-destination');
+if (paymentDestination) window.location.replace(paymentDestination.href);
+
 (() => {
  const stage=document.querySelector('.signal-stage'),card=stage?.querySelector('.demo'),light=stage?.querySelector('.signal-follower');
  if(!stage||!card||!light)return;

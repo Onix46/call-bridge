@@ -235,6 +235,10 @@ function checkClientOnboardingHttp(PDO $db): void {
   $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=1000 WHERE id=?')->execute([$clientId]);
   [, $home] = $request('/');
   [, $personalBilling] = $request($billingPath);
+  [, $customerAccount] = $request('/account');
+  check(str_contains($customerAccount,'class="btn" href="/account/billing">Подписка и заказы')
+   && str_contains($personalBilling,'class="btn" href="/account">Вернуться в кабинет'),
+   'HTTP billing and account navigation use visible action buttons');
   check(str_contains($home,'299 ₽ за рабочее место в месяц')&&str_contains($personalBilling,'10,00 ₽ за 30 дней'),
    'HTTP homepage shows the base price while the customer sees their own price');
   [, $personalReview] = $request($billingPath,[

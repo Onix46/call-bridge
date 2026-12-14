@@ -12,7 +12,16 @@ $mode=$liveBilling?'live':'test';
 $payOrder=static function(string $orderId)use($checkout,$id):never{
  if($checkout===null)throw new DomainException('Проверка платежей пока недоступна.');
  $outcome=$checkout->open($id,$orderId);
- go($outcome['url']??'/account/billing');
+ if(isset($outcome['url'])){
+  // Keep the form response on this origin before navigating to the verified checkout URL.
+  header('Cache-Control: no-store');
+  page('Оплата через ЮKassa','<section><h1>Оплата через ЮKassa</h1>'
+   .'<p>Если страница оплаты не открылась автоматически, нажмите кнопку ниже.</p>'
+   .'<p><a id="payment-destination" class="btn" href="'.h($outcome['url']).'" rel="noreferrer">Перейти в ЮKassa</a></p>'
+   .'<p><a class="btn" href="/account/billing">К подписке и заказам</a></p></section>',true);
+ }
+ if($outcome['status']==='pending')throw new DomainException('Срок оплаты этого заказа истёк. Рассчитайте стоимость снова.');
+ go('/account/billing');
 };
 $review=null;
 if($method==='POST'){
@@ -49,7 +58,7 @@ if($method==='POST'){
 }elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
 $unit=$billing->unitPrice($id);
 $fmt=fn(int $n)=>number_format($n/100,2,',',' ').' ₽';
-$html='<h1>Подписка и заказы</h1><p><a href="/account">Вернуться в кабинет</a></p>'.($liveBilling?'':($testBilling?'<p class="notice">Тестовый режим. Реальные платежи не принимаются. Один расчётный период — 30 дней.</p>':'<p class="notice">Онлайн-оплата пока недоступна.</p>'));
+$html='<h1>Подписка и заказы</h1><p><a class="btn" href="/account">Вернуться в кабинет</a></p>'.($liveBilling?'':($testBilling?'<p class="notice">Тестовый режим. Реальные платежи не принимаются. Один расчётный период — 30 дней.</p>':'<p class="notice">Онлайн-оплата пока недоступна.</p>'));
 if($error!=='')$html.='<p class="notice">'.h($error).'</p>';
 if($review!==null){
  $quote=$review['quote'];
