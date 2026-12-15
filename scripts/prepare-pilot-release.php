@@ -5,8 +5,8 @@ if(PHP_SAPI!=='cli') {
  http_response_code(404);
  exit;
 }
-if($argc!==7) {
- fwrite(STDERR,"Usage: php scripts/prepare-pilot-release.php <source commit> <Windows EXE> <Android APK> <widget ZIP> <aapt executable> <new output directory>\n");
+if($argc!==7&&$argc!==9) {
+ fwrite(STDERR,"Usage: php scripts/prepare-pilot-release.php <source commit> <Windows EXE> <Android APK> <widget ZIP> <aapt executable> <new output directory> [<apksigner executable> <signing certificate SHA-256>]\n");
  exit(2);
 }
 
@@ -41,6 +41,18 @@ function verifyAndroid(string $apk,string $aapt,string $version,string $code,str
  }
 }
 
+function verifyAndroidSignature(string $apk,string $signer,string $fingerprint):void {
+ if(!preg_match('/\A[0-9a-f]{64}\z/i',$fingerprint)) {
+  throw new RuntimeException('Specify the Android signing certificate SHA-256 without separators');
+ }
+ [$exit,$report]=run([$signer,'verify','--print-certs',$apk]);
+ if($exit!==0||!is_string($report)||
+    preg_match_all('/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})\r?$/mi',$report,$digests)!==1||
+    !hash_equals(strtolower($fingerprint),strtolower($digests[1][0]))) {
+  throw new RuntimeException('Android release signature does not match the approved certificate');
+ }
+}
+
 function verifyWidget(string $archive,string $source):void {
  $files=['manifest.json','popup.html','popup.css','popup.js','worker.js','widget.mjs','chat-read.mjs','icon.png'];
  $zip=new ZipArchive();
@@ -68,7 +80,8 @@ function wrap(string $source,string $archive,string $member):void {
 $temporary=null;
 $exitCode=0;
 try {
- [$commit,$windowsPath,$androidPath,$widgetPath,$aaptPath,$destination]=array_slice($argv,1);
+ [$commit,$windowsPath,$androidPath,$widgetPath,$aaptPath,$destination]=array_slice($argv,1,6);
+ $androidMember=$argc===9?'app-release.apk':'app-debug.apk';
  if(!preg_match('/^[0-9a-f]{40}$/D',$commit))throw new RuntimeException('Specify the full source commit SHA');
  if(!class_exists(ZipArchive::class))throw new RuntimeException('PHP ZIP extension is required');
  $windows=localFile($windowsPath);
@@ -94,6 +107,7 @@ try {
  }
  verifyWindowsVersionInfo($windows,$windowsProduct,$windowsVersion);
  verifyAndroid($android,$aapt,$androidVersion,$androidCode,$androidId);
+ if($argc===9)verifyAndroidSignature($android,localFile($argv[7]),$argv[8]);
  if(file_exists($destination)||is_link($destination))throw new RuntimeException('Choose a new output directory');
  $parent=realpath(dirname($destination));
  if($parent===false||!is_dir($parent))throw new RuntimeException('Create the parent output directory first');
@@ -102,7 +116,7 @@ try {
  if(!mkdir($stage,0700))throw new RuntimeException('Cannot prepare the release directory');
  $temporary=$stage;
  wrap($windows,$temporary.'/windows.zip',basename($windows));
- wrap($android,$temporary.'/android.zip','app-debug.apk');
+ wrap($android,$temporary.'/android.zip',$androidMember);
  if(!copy($widget,$temporary.'/widget.zip'))throw new RuntimeException('Cannot copy the widget ZIP');
  verifyWidget($temporary.'/widget.zip',$widgetSource);
 

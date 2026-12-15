@@ -38,7 +38,7 @@ try {
  $previous=str_repeat('b',40);
  $archives=['windows'=>$fixture.'/windows.zip','android'=>$fixture.'/android.zip','widget'=>$fixture.'/widget.zip'];
  makeArchive($archives['windows'],'CallBridge-Setup-0.57.0-x64.exe','MZ synthetic Windows payload');
- makeArchive($archives['android'],'app-debug.apk','synthetic Android payload');
+ makeArchive($archives['android'],'app-release.apk','synthetic Android release payload');
  makeArchive($archives['widget'],'manifest.json','{"manifest_version":3,"version":"0.57.0"}');
  $approved=[];
  foreach($archives as $kind=>$path) {

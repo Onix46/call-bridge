@@ -22,6 +22,9 @@ $stage = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $definition = Join-Path $PSScriptRoot 'CallBridge.iss'
 $name = (Select-String -LiteralPath $definition -Pattern '^OutputBaseFilename=(.+)$').Matches[0].Groups[1].Value
+$versionEntry = @(Select-String -LiteralPath $definition -Pattern '^AppVersion=(\d+\.\d+\.\d+)$')
+if ($versionEntry.Count -ne 1) { throw 'Expected exactly one numeric installer version.' }
+$version = $versionEntry[0].Matches[0].Groups[1].Value
 $installer = Join-Path $output "$name.exe"
 if (Test-Path -LiteralPath $installer) { throw "Installer already exists: $installer. Choose another output directory." }
 
@@ -29,8 +32,12 @@ try {
     & (Join-Path $PSScriptRoot 'Stage-WindowsPackage.ps1') -StageDirectory $stage
     $source = Join-Path $PSScriptRoot 'CallBridgeTray.cs'
     $tray = Join-Path $stage 'CallBridgeTray.exe'
-    & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$tray" $source
-    if ($LASTEXITCODE -ne 0) { throw 'Tray compilation failed.' }
+    $buildInfo = Join-Path $stage 'BuildInfo.cs'
+    Set-Content -LiteralPath $buildInfo -Encoding ASCII -Value ('[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]')
+    & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$tray" $source $buildInfo
+    $compileExit = $LASTEXITCODE
+    Remove-Item -LiteralPath $buildInfo -Force
+    if ($compileExit -ne 0) { throw 'Tray compilation failed.' }
 
     & $InnoCompiler "/DStageDirectory=$stage" "/O$output" $definition
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Installer build failed.' }
