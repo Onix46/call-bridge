@@ -9,6 +9,8 @@ CREATE TABLE subscriptions (
  account_id CHAR(36) PRIMARY KEY,
  seat_limit INT UNSIGNED NOT NULL,
  valid_until BIGINT UNSIGNED NOT NULL,
+ next_seats INT UNSIGNED NOT NULL DEFAULT 0,
+ next_until BIGINT UNSIGNED NOT NULL DEFAULT 0,
  FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 CREATE TABLE installations (
@@ -102,6 +104,8 @@ CREATE TABLE IF NOT EXISTS billing_orders (
  paid_at BIGINT UNSIGNED NULL,
  base_seats INT UNSIGNED NOT NULL,
  base_until BIGINT UNSIGNED NOT NULL,
+ base_next_seats INT UNSIGNED NOT NULL DEFAULT 0,
+ base_next_until BIGINT UNSIGNED NOT NULL DEFAULT 0,
  INDEX(account_id,created_at),
  FOREIGN KEY(account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;

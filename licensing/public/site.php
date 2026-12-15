@@ -10,6 +10,7 @@ session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Lax','pa
 session_start();
 require_once __DIR__.'/../src/AuthSecurity.php';
 require_once __DIR__.'/../src/TrialService.php';
+require_once __DIR__.'/../src/SubscriptionAccess.php';
 require_once __DIR__.'/../src/account-mail.php';
 require_once __DIR__.'/../src/onboarding-view.php';
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
@@ -20,7 +21,12 @@ function go(string $url):never {header('Location: '.$url,true,303);exit;}
 function csrf():string {return '<input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'">';}
 function requireAccount():string {if(!is_string($_SESSION['account']??null))go('/login');$s=(new AuthSecurity(db()))->state($_SESSION['account']);if((int)($s['session_version']??0)!==($_SESSION['session_version']??-1)){$_SESSION=[];go('/login');}return $_SESSION['account'];}
 require_once __DIR__.'/../src/site-documents.php';
-function page(string $title,string $content):never {
+function passwordField(string $label,string $autocomplete):string{
+ return '<label for="account-password">'.h($label).'</label><div class="password-field">'
+  .'<input id="account-password" name="password" type="password" minlength="6" maxlength="72" autocomplete="'.h($autocomplete).'" required>'
+  .'<button type="button" class="aux-btn" data-password-toggle aria-controls="account-password" hidden>Показать пароль</button></div>';
+}
+function page(string $title,string $content,bool $accountActions=false):never {
  $nav=isset($_SESSION['account'])?'<a href="/account">Личный кабинет</a>':'<a href="/login">Войти</a><a class="btn" href="/register">Регистрация</a>';
  if(getenv('CB_OWNER_ENABLED')==='1'&&is_string($_SESSION['account']??null)){
   try{
@@ -31,7 +37,7 @@ function page(string $title,string $content):never {
  }
  header('Content-Type: text/html; charset=utf-8');
  $home=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/';
- echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=41">'.(($home||str_contains($content,'id="onboarding"'))?'<script defer src="/site-motion.js?v=40"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Подписка</a>'.$nav.'</nav></header><main>'.$content.'</main><footer class="site-footer"><span>Call Bridge</span>'.siteDocumentLinks().'</footer></body></html>';exit;
+ echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=42">'.(($accountActions||$home||str_contains($content,'id="onboarding"'))?'<script defer src="/site-motion.js?v=42"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Подписка</a>'.$nav.'</nav></header><main>'.$content.'</main><footer class="site-footer"><span>Call Bridge</span>'.siteDocumentLinks().'</footer></body></html>';exit;
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $method=$_SERVER['REQUEST_METHOD'];
@@ -87,7 +93,7 @@ try{
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1><p>Обновите страницу.</p>');}
   if(in_array($path,['/register','/login'],true)){
    $email=strtolower(trim(is_string($_POST['email']??null)?$_POST['email']:''));$pass=is_string($_POST['password']??null)?$_POST['password']:'';
-   if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>254||strlen($pass)>72||strlen($pass)<12)throw new DomainException('Проверьте email и пароль (12–72 байта).');
+   if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>254||!AuthSecurity::passwordAllowed($pass))throw new DomainException('Проверьте email и пароль. В пароле должно быть не менее 6 символов.');
    $pdo=db();$security=new AuthSecurity($pdo);
    if(!$security->allow('auth-ip-'.$path,$_SERVER['REMOTE_ADDR']??'unknown',30,900)||!$security->allow('auth-email-'.$path,$email,8,900))throw new DomainException('Слишком много попыток. Повторите позднее.');
    if($path==='/register'){
@@ -108,7 +114,8 @@ try{
   if($path==='/account/code'){
    $id=requireAccount();$pdo=db();if(!(new AuthSecurity($pdo))->state($id)['verified_at'])throw new DomainException('Подтвердите email перед активацией.');$pdo->beginTransaction();
    try{
-    $q=$pdo->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=? FOR UPDATE');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);
+    $raw=(new SubscriptionAccess($pdo))->get($id,true);
+    $s=$raw?SubscriptionAccess::effective($raw,time()):false;
     if(!$s||(int)$s['seat_limit']<1||(int)$s['valid_until']<=time())throw new DomainException('Для активации необходима действующая подписка.');
     $q=$pdo->prepare('DELETE FROM activation_codes WHERE account_id=? AND used_at IS NULL');$q->execute([$id]);
     $code=bin2hex(random_bytes(32));$q=$pdo->prepare('INSERT INTO activation_codes(code_hash,account_id,expires_at) VALUES(?,?,?)');$q->execute([hash('sha256',$code),$id,time()+600]);$pdo->commit();
@@ -176,17 +183,17 @@ HTML
 }
 if(in_array($path,['/login','/register'],true)){
  $register=$path==='/register';$title=$register?'Регистрация':'Вход';
- page($title,'<section class="auth"><h1>'.$title.'</h1>'.$notice.'<form method="post" action="'.h($path).'">'.csrf().'<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Пароль<input name="password" type="password" autocomplete="'.($register?'new-password':'current-password').'" required minlength="12" maxlength="72"></label><button class="btn">'.$title.'</button></form><p>'.($register?'<a href="/login">Уже есть аккаунт? Войти</a>':'<a href="/register">Создать аккаунт</a> · <a href="/forgot-password">Забыли пароль?</a>').'</p></section>');
+ page($title,'<section class="auth"><h1>'.$title.'</h1>'.$notice.'<form method="post" action="'.h($path).'">'.csrf().'<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>'.passwordField('Пароль',$register?'new-password':'current-password').'<button class="btn">'.$title.'</button></form><p>'.($register?'<a href="/login">Уже есть аккаунт? Войти</a>':'<a href="/register">Создать аккаунт</a> · <a href="/forgot-password">Забыли пароль?</a>').'</p></section>',true);
 }
 if($path==='/account'||($path==='/account/onboarding'&&$method==='GET')){
  $id=requireAccount();
- try{$pdo=db();$verified=(bool)(new AuthSecurity($pdo))->state($id)['verified_at'];if($verified&&$method==='GET'){(new TrialService($pdo))->claim($id);}$q=$pdo->prepare('SELECT a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id=a.id WHERE a.id=?');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);if(!$s){$_SESSION=[];go('/login');}
+ try{$pdo=db();$verified=(bool)(new AuthSecurity($pdo))->state($id)['verified_at'];if($verified&&$method==='GET'){(new TrialService($pdo))->claim($id);}$q=$pdo->prepare('SELECT a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN '.SubscriptionAccess::relation().' s ON s.account_id=a.id WHERE a.id=?');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);if(!$s){$_SESSION=[];go('/login');}
  $limit=(int)$s['seat_limit'];$active=$limit>0&&(int)$s['valid_until']>time();
  $wizard=onboardingView((new Onboarding($pdo))->forAccount($id,time()),$verified,$active);
  if($path==='/account/onboarding'){header('Content-Type: text/html; charset=utf-8');echo $wizard;exit;}
  $q=$pdo->prepare('SELECT COUNT(*) FROM seat_leases l JOIN installations i ON i.id=l.installation_id WHERE i.account_id=? AND l.expires_at>?');$q->execute([$id,time()]);$used=(int)$q->fetchColumn();
  $codeHtml=$code===null?'':'<div class="notice"><strong>Код активации действует 10 минут</strong><input readonly value="'.h($code).'"><p>Скопируйте код сейчас. Повторно он не показывается.</p></div>';
- page('Личный кабинет','<h1>Личный кабинет</h1>'.($active&&$verified?'<p><a class="btn" href="/account/start">Загрузки и инструкции</a></p>':'').$wizard.'<p><a href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
+ page('Личный кабинет','<h1>Личный кабинет</h1>'.($active&&$verified?'<p><a class="btn" href="/account/start">Загрузки и инструкции</a></p>':'').$wizard.'<p><a class="aux-btn" href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
  }catch(Throwable $e){http_response_code(503);page('Ошибка','<h1>Кабинет временно недоступен</h1>');}
 }
 http_response_code(404);page('Не найдено','<h1>Страница не найдена</h1>');

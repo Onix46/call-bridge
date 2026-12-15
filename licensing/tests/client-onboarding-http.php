@@ -204,13 +204,15 @@ function checkClientOnboardingHttp(PDO $db): void {
   check($status === 303 && $location === '/login', 'HTTP guest must sign in to download an installer');
   [, $registration] = $request('/register');
   $clientEmail = bin2hex(random_bytes(8)).'@example.invalid';
+  check(str_contains($registration,'minlength="6"')&&str_contains($registration,'data-password-toggle'),'HTTP registration shows a six-character minimum and a password visibility control');
   [$status,,$location] = $request('/register', [
-   'csrf'=>$csrf($registration), 'email'=>$clientEmail, 'password'=>'test-only-password-2030',
+   'csrf'=>$csrf($registration), 'email'=>$clientEmail, 'password'=>'тестAa',
   ]);
   check($status === 303 && $location === '/account', 'HTTP new client registers');
   check($request('/account/start?package=windows')[0] === 403, 'HTTP new client must verify email before downloading');
   $message = is_file($mail) ? file_get_contents($mail) : '';
-  check(preg_match('/Code: ([a-f0-9]{64})/', $message, $code) === 1,'HTTP captures verification email locally');
+  check(preg_match('/Код: ([a-f0-9]{64})/u', $message, $code) === 1,'HTTP captures verification email locally');
+  check(str_contains($message,'https://pilot.example.invalid/verify-email#verify='.$code[1])&&str_contains($message,'Чтобы подтвердить адрес электронной почты'),'HTTP verification email is in Russian and contains a link and the same manual code');
   [, $verification] = $request('/verify-email');
   check(str_contains($verification,'Запросить новый код'), 'HTTP verification offers a new code');
   [$invalidStatus,$invalid] = $request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>'invalid']);
@@ -219,7 +221,7 @@ function checkClientOnboardingHttp(PDO $db): void {
   [, $resend] = $request('/resend-verification');
   check(str_contains($resend,'Ввести код из письма'), 'HTTP resend links back to verification');
   check($request('/resend-verification', ['csrf'=>$csrf($resend), 'email'=>$clientEmail])[0] === 200, 'HTTP new code requested');
-  check(preg_match('/Code: ([a-f0-9]{64})/', file_get_contents($mail), $latest) === 1 && $code[1] !== $latest[1],
+  check(preg_match('/Код: ([a-f0-9]{64})/u', file_get_contents($mail), $latest) === 1 && $code[1] !== $latest[1],
    'HTTP resend issues a new verification code');
   check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$code[1]])[0] === 200, 'HTTP previous code is rejected');
   check($request('/account/start?package=windows')[0] === 403, 'HTTP invalid code leaves the account unverified');
@@ -235,12 +237,17 @@ function checkClientOnboardingHttp(PDO $db): void {
   $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=1000 WHERE id=?')->execute([$clientId]);
   [, $home] = $request('/');
   [, $personalBilling] = $request($billingPath);
+  [, $customerAccount] = $request('/account');
+  check(str_contains($customerAccount,'class="aux-btn" href="/account/billing">Подписка и заказы')
+   && str_contains($personalBilling,'class="aux-btn" href="/account">Вернуться в кабинет'),
+   'HTTP billing and account navigation use visible action buttons');
   check(str_contains($home,'299 ₽ за рабочее место в месяц')&&str_contains($personalBilling,'10,00 ₽ за 30 дней'),
    'HTTP homepage shows the base price while the customer sees their own price');
+  check(str_contains($personalBilling,'Текущий пробный доступ')&&str_contains($personalBilling,'Следующий платный период')&&!str_contains($personalBilling,'Рассчитать доплату'),'HTTP trial and paid periods are separate');
   [, $personalReview] = $request($billingPath,[
-   'csrf'=>$csrf($personalBilling),'billing_action'=>'review','seats'=>2,'periods'=>1,
+   'csrf'=>$csrf($personalBilling),'billing_action'=>'review','seats'=>1,'periods'=>1,
   ]);
-  check(str_contains($personalReview,'20,00 ₽'),'HTTP review calculates the customer price');
+  check(str_contains($personalReview,'10,00 ₽'),'HTTP review calculates the customer price');
   $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=NULL WHERE id=?')->execute([$clientId]);
   [, $billingPage] = $request($billingPath);
   $reviewForm = ['csrf'=>$csrf($billingPage),'billing_action'=>'review','seats'=>2,'periods'=>1];
@@ -289,7 +296,7 @@ function checkClientOnboardingHttp(PDO $db): void {
    'HTTP account switch keeps the device request pending and returns to login');
   [, $login] = $request('/login');
   [$status,,$location] = $request('/login',[
-   'csrf'=>$csrf($login),'email'=>$clientEmail,'password'=>'test-only-password-2030',
+   'csrf'=>$csrf($login),'email'=>$clientEmail,'password'=>'тестAa',
   ]);
   check($status === 303 && $location === '/device?id='.$device,
    'HTTP sign-in to the intended account returns to the same device request');

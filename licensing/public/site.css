@@ -27,3 +27,11 @@
 .feedback-form .feedback-ack input{display:inline;width:auto;margin-right:6px}
 .feedback-form .muted{font-size:13px}
 .feedback-message{overflow-wrap:anywhere;white-space:pre-wrap}
+
+.aux-btn { display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px; color: var(--ink); background: #fff; border: 1px solid #c9cbd1; border-radius: 9px; font: inherit; font-weight: 650; text-decoration: none; }
+.aux-btn:hover { background: #f4f5f7; border-color: #9c9fa7; box-shadow: none; text-decoration: none; }
+.aux-btn[hidden] { display: none; }
+.password-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.password-field input { flex: 1 1 155px; min-width: 0; margin: 0; }
+.auth .password-field button { width: auto; }
+.auth label[for="account-password"] { margin-bottom: 5px; }
