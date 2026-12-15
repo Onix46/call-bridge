@@ -134,6 +134,7 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
   assert.equal(response.status,200);
   return response.body.token;
  }
+ assert.deepEqual((await result('/setup-status')).connectedWorkstationIds, []);
  const seatToken = await pair('workstations',seat.id);
  const extraSeatToken = await pair('workstations',extraSeat.id);
  const phoneToken = await pair('phones',phone.id);
@@ -148,6 +149,7 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
   return {widget,messages};
  }
  const {widget,messages} = await connect(seatToken);
+ assert.deepEqual((await result('/setup-status')).connectedWorkstationIds,[seat.id]);
  const extra = await connect(extraSeatToken);
  const chatText='Private installation chat';
  const chatRequest=randomUUID();
@@ -158,6 +160,7 @@ test('licensed gateway reports onboarding, signs out and connects a different ac
  async function assertReadiness(connectedPhones,routeReady,testConfirmed) {
   const state = await result('/setup-status');
   assert.equal(state.connectedSeats,2);
+  assert.deepEqual([...state.connectedWorkstationIds].sort(), [seat.id,extraSeat.id].sort());
   assert.deepEqual({connectedPhones:state.connectedPhones,routeReady:state.routeReady,testConfirmed:state.testConfirmed},
    {connectedPhones,routeReady,testConfirmed});
  }

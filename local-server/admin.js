@@ -3,6 +3,7 @@ const secret = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 let config;
 let setup;
+let onlineWorkstations = null;
 
 async function request(path, data = {}, contentType = 'application/json') {
  const response = await fetch(path, {
@@ -40,6 +41,14 @@ async function change(action, { refresh = true } = {}) {
   await refreshSetup();
  }
 }
+function updateWorkstationLabels() {
+ for (const label of $('workstations').querySelectorAll('[data-workstation-id]')) {
+  const online = onlineWorkstations?.has(label.dataset.workstationId);
+  label.textContent = online === undefined ? 'Статус связи уточняется' :
+   online ? 'Виджет подключён' : 'Виджет не подключён';
+  label.classList.toggle('connected', online === true);
+ }
+}
 function renderDevices() {
  for (const kind of ['phones', 'workstations']) {
   const phone = kind === 'phones';
@@ -54,6 +63,12 @@ function renderDevices() {
    const name = node('p');
    name.className = 'device-name';
    name.append(node('strong', device.name), disabled ? ' · отключено' : '');
+   if (!phone && !disabled) {
+    const label = node('span');
+    label.className = 'connection-status';
+    label.dataset.workstationId = device.id;
+    name.append(' ', label);
+   }
    const connect = button(phone ? 'Подключить по QR' : 'Пригласить сотрудника', () => openInvite(phone ? phoneInvite : seatInvite, device.id));
    connect.disabled = disabled;
    const advanced = node('details');
@@ -81,6 +96,7 @@ function renderDevices() {
    root.append(card);
   }
  }
+ updateWorkstationLabels();
  renderRoutes();
 }
 function renderRoutes() {
@@ -235,9 +251,21 @@ function renderReadiness(state) {
 let setupRequest = 0;
 async function refreshReadiness() {
  const requestId = ++setupRequest;
- const state = await api('/setup-status');
- if (requestId === setupRequest) renderReadiness(state);
- return state;
+ try {
+  const state = await api('/setup-status');
+  if (requestId === setupRequest) {
+   onlineWorkstations = Array.isArray(state.connectedWorkstationIds) ? new Set(state.connectedWorkstationIds) : null;
+   updateWorkstationLabels();
+   renderReadiness(state);
+  }
+  return state;
+ } catch (error) {
+  if (requestId === setupRequest) {
+   onlineWorkstations = null;
+   updateWorkstationLabels();
+  }
+  throw error;
+ }
 }
 async function refreshSetup() {
  setup = await refreshReadiness();

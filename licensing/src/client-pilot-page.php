@@ -27,7 +27,7 @@ if($kind!==null){
  $file=$packages->openVerified($package);
  if(!$file){http_response_code(503);page('Загрузка недоступна','<h1>Пакет временно недоступен</h1><p><a href="/account/start">Вернуться к началу работы</a></p>');}
  session_write_close();
- header('Content-Type: application/octet-stream');
+ header('Content-Type: '.($kind==='android'?'application/vnd.android.package-archive':'application/octet-stream'));
  header('Content-Disposition: attachment; filename="'.$package['filename'].'"');
  header('Content-Length: '.$package['bytes']);
  header('Cache-Control: private, no-store');
@@ -74,7 +74,7 @@ HTML
  ],
  'android'=>['3. Подключите телефон', <<<'HTML'
 <ol>
- <li>Откройте эту страницу на телефоне. Скачайте и откройте APK. Если Android запросит разрешение на установку из этого источника, откройте «Настройки», разрешите установку и вернитесь к APK.</li>
+ <li>Для установки требуется Android 10 или новее. Откройте эту страницу на телефоне и дождитесь завершения загрузки APK. Откройте файл CallBridge-Android.apk из загрузок. Если Android запросит разрешение на установку из этого источника, откройте «Настройки», разрешите установку и вернитесь к APK.</li>
  <li>Откройте Call Bridge, установите локальный сертификат и отсканируйте QR-код из локальной панели.</li>
  <li>Разрешите Call Bridge определять звонки. В локальной панели сохраните маршрут и нажмите «Проверить маршрут и отправить звонок».</li>
 </ol>

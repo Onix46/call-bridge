@@ -401,7 +401,7 @@ const admin=startAdmin(()=>config,next=>{
   const s=setupStatus({config,secure,bind,activated:!!licensing,configured:(()=>{try{loadAuthority();return true;}catch{return false;}}),connectedSeats:workstations.size,excelLoaded:excel.loaded});
   const tls=tlsStatus(s.addresses);
   return {...s,addresses:tls.addresses,tls,excel,crm:crm.status(),caFingerprint:tls.addresses.length?(trustCertificate()?.fingerprint256??null):null,
-   discovery:discoveryRecord(secure,tls.addresses),connectedPhones:phones.length,routeReady:setupRoute(phones,workstations).size>0,
+   discovery:discoveryRecord(secure,tls.addresses),connectedPhones:phones.length,connectedWorkstationIds:[...workstations],routeReady:setupRoute(phones,workstations).size>0,
    testConfirmed:onboarding?.testConfirmed()??false};
  },
  trustCertificate,

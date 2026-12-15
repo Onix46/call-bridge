@@ -27,7 +27,7 @@ if($kind!==null){
  $f=$packages->openVerified($r);
  if(!$f){http_response_code(503);exit('Package verification failed');}
  session_write_close();
- header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="'.$r['filename'].'"');header('Content-Length: '.$r['bytes']);header('Cache-Control: private, no-store');fpassthru($f);fclose($f);exit;
+ header('Content-Type: '.($kind==='android'?'application/vnd.android.package-archive':'application/octet-stream'));header('Content-Disposition: attachment; filename="'.$r['filename'].'"');header('Content-Length: '.$r['bytes']);header('Cache-Control: private, no-store');fpassthru($f);fclose($f);exit;
 }
 $html='<h1>Управление загрузками</h1><p>Размещение и проверка установочных пакетов.</p>'.($message!==''?'<p class="notice">'.h($message).'</p>':(isset($_GET['imported'])?'<p class="notice">Пакет проверен и размещён.</p>':'')).'<div class="grid">';
 $html.='</div><section><h2>Готовность хостинга</h2><p>ZIP: '.($ready['zip']?'доступен':'не подключён').' · Хранилище: '.($ready['storage']?'доступно':'недоступно').' · Загрузка файлов: '.($ready['uploads']?'включена':'выключена').'</p><p>Допустимый размер архива: '.h(number_format($ready['limit']/1048576,1,',',' ')).' МБ.</p></section><div class="grid">';
