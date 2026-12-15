@@ -243,7 +243,7 @@ async function refreshSetup() {
  setup = await refreshReadiness();
  const ready = Boolean(setup.addresses.length);
  $('setupAddress').textContent = ready ? 'Шлюз доступен по адресу, указанному в сертификате.' :
-  'Откройте «Мастер настройки сети» в меню Пуск, затем перезапустите Call Bridge.';
+  'В окне настройки Call Bridge нажмите «Подключить устройства». Снова открыть окно можно через «Пуск» → Call Bridge → «Мастер настройки сети».';
  $('networkReady').hidden = !ready;
  $('localCa').hidden = !setup.caFingerprint;
  $('externalCa').hidden = Boolean(setup.caFingerprint);

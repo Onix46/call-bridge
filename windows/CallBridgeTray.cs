@@ -39,6 +39,14 @@ internal static class CallBridgeTray
         private readonly string dataDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallBridge");
         private readonly EventWaitHandle showPanel;
+        private readonly EventWaitHandle networkReady = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\CallBridge.Network.Ready");
+        private bool checkedNetwork;
+        private int addressChanged;
+        private DateTime checkNetworkAfter = DateTime.MaxValue;
+        private void AddressChanged(object sender, EventArgs args)
+        {
+            Interlocked.Exchange(ref addressChanged, 1);
+        }
         private readonly NotifyIcon icon;
         private readonly ContextMenuStrip menu;
         private readonly ToolStripMenuItem status;
@@ -82,6 +90,8 @@ internal static class CallBridgeTray
             openWhenReady = openOnStart;
             StartGateway();
             timer.Start();
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += AddressChanged;
+            if (openOnStart) CheckNetwork();
         }
 
         private void RefreshUpdate()
@@ -169,8 +179,37 @@ internal static class CallBridgeTray
             }
         }
 
+        private void CheckNetwork()
+        {
+            if (checkedNetwork) return;
+            checkedNetwork = true;
+            try
+            {
+                string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                string wizard = Path.Combine(appDirectory, "Network-Wizard.ps1");
+                using (Process.Start(new ProcessStartInfo(shell,
+                    "-NoProfile -STA -ExecutionPolicy RemoteSigned -File \"" + wizard + "\" -Automatic") {
+                    UseShellExecute = false, CreateNoWindow = true
+                })) {}
+            }
+            catch (System.ComponentModel.Win32Exception e) { WriteLog(e.Message); }
+        }
+
         private void RefreshStatus()
         {
+            if (Interlocked.Exchange(ref addressChanged, 0) != 0)
+                checkNetworkAfter = DateTime.UtcNow.AddSeconds(3);
+            if (DateTime.UtcNow >= checkNetworkAfter)
+            {
+                checkNetworkAfter = DateTime.MaxValue;
+                checkedNetwork = false;
+                CheckNetwork();
+            }
+            if (networkReady.WaitOne(0))
+            {
+                openWhenReady = true;
+                StartGateway();
+            }
             if (showPanel.WaitOne(0)) RequestPanel();
             if (gateway == null) return;
             if (gateway.HasExited)
@@ -193,6 +232,7 @@ internal static class CallBridgeTray
 
         private void RequestPanel()
         {
+            CheckNetwork();
             if (gateway == null)
             {
                 icon.ShowBalloonTip(5000, "Call Bridge Server", "Шлюз остановлен. Откройте меню значка Call Bridge.", ToolTipIcon.Warning);
@@ -279,8 +319,10 @@ internal static class CallBridgeTray
 
         protected override void ExitThreadCore()
         {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= AddressChanged;
             timer.Stop();
             timer.Dispose();
+            networkReady.Dispose();
             icon.Visible = false;
             icon.Dispose();
             menu.Dispose();

@@ -1,3 +1,4 @@
+import {dirname,join} from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import {readFileSync} from 'node:fs';
@@ -11,7 +12,7 @@ export function createTransport(handler,env=process.env){
  const certificate=readFileSync(cert),privateKey=readFileSync(key);
  const tlsStatus=addresses=>inspectTls(certificate,privateKey,addresses);
  const leaf=new X509Certificate(certificate);
- const trustCertificate=()=>readMatchingRoot(leaf);
+ const trustCertificate=()=>readMatchingRoot(leaf,join(dirname(cert),'callbridge-ca.cer'));
  const initial=tlsStatus([]);
  if(!initial.ok)throw Error(initial.reason);
  return {server:https.createServer({cert:certificate,key:privateKey,minVersion:'TLSv1.2'},handler),bind,secure:true,tlsStatus,trustCertificate};

@@ -1,4 +1,4 @@
-﻿param([ValidateSet('Status','List','Enable','Disable')][string]$Action='Status',[string]$Address,[string]$ExpectedSid,[switch]$Confirmed,[switch]$ShowErrors)
+﻿param([ValidateSet('Status','List','Enable','Disable')][string]$Action='Status',[string]$Address,[string]$ExpectedSid,[switch]$AddressCertificate,[switch]$Confirmed,[switch]$ShowErrors)
 $ErrorActionPreference='Stop'
 trap {
  if(!$ShowErrors){break}
@@ -45,7 +45,7 @@ if($ExpectedSid -and [Security.Principal.WindowsIdentity]::GetCurrent().User.Val
 if($Action -eq 'Disable'){
  if((Read-Host 'Stop Call Bridge first. Type DISABLE to remove its LAN configuration and rule') -cne 'DISABLE'){return}
  Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue
- Remove-NetFirewallRule -Name $rule,$legacyRule -ErrorAction SilentlyContinue
+ Remove-NetFirewallRule -Name $rule,$legacyRule,($rule+'.*') -ErrorAction SilentlyContinue
  Write-Host 'Restart Call Bridge to use loopback only.'
  return
 }
@@ -63,33 +63,32 @@ if($Address){
 }
 $ip=$binding.IPAddress
 if([string](Get-NetFirewallProfile -Name $binding.Profile -PolicyStore ActiveStore).Enabled -ne 'True'){throw 'Включите брандмауэр Windows для текущего сетевого профиля, затем повторите настройку.'}
-& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip
+$certificateDirectory=if($AddressCertificate){Join-Path $data ('network-'+$ip)}else{$data}
+& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $certificateDirectory $ip
 if($LASTEXITCODE -ne 0){throw 'Сертификат не соответствует выбранному адресу. Правило брандмауэра не изменено.'}
 Write-Host "Allow only TCP 8765 on $ip from LocalSubnet, the selected adapter and bundled Node executable."
 Write-Host 'Applies to Private and Public profiles. No UDP rule or internet port forwarding.'
 if(!$Confirmed -and (Read-Host 'Stop Call Bridge first. Type ENABLE to continue') -cne 'ENABLE'){return}
-$existing=Test-Path -LiteralPath $flag
-if($existing){
- $saved=Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json
- if($saved.address -ne $ip){throw 'Другой адрес уже настроен. Выберите сохранённый адрес или попросите администратора перенастроить шлюз.'}
- if($saved.networkPolicy -eq $policy){throw 'Настройка локальной сети для этого адреса уже сохранена.'}
-}
-if(Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue){throw 'Правило Call Bridge уже существует. Проверьте состояние сетевой настройки.'}
-$ruleCreated=$false
-$pending=Join-Path $data ('lan-'+[Guid]::NewGuid().ToString('N')+'.tmp')
-$backup=$pending+'.bak'
+# Serialize changes to the rule and the active configuration.
+$lock=[IO.File]::Open((Join-Path $data 'network-update.lock'),'OpenOrCreate','ReadWrite','None')
 try{
- @{address=$ip;networkPolicy=$policy} | ConvertTo-Json -Compress | Set-Content -LiteralPath $pending -Encoding ascii
- $alias=[System.Management.Automation.WildcardPattern]::Escape($binding.InterfaceAlias)
- New-NetFirewallRule -Name $rule -DisplayName 'Call Bridge local HTTPS' -Direction Inbound -Action Allow -Enabled True -Profile Private,Public -Protocol TCP -LocalPort 8765 -LocalAddress $ip -RemoteAddress LocalSubnet -InterfaceAlias $alias -Program $node -EdgeTraversalPolicy Block | Out-Null
- $ruleCreated=$true
- if($existing){[IO.File]::Replace($pending,$flag,$backup)}
- else{[IO.File]::Move($pending,$flag)}
-}catch{
- if($ruleCreated){Remove-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue}
- throw
-}finally{
- Remove-Item -LiteralPath $pending,$backup -Force -ErrorAction SilentlyContinue
-}
-Remove-NetFirewallRule -Name $legacyRule -ErrorAction SilentlyContinue
-Write-Host 'Restart Call Bridge. Confirm HTTPS trust separately on each client.'
+ $saved=if(Test-Path $flag){Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json}
+ $newRule=$rule+'.'+[guid]::NewGuid().ToString('N')
+ $pending=Join-Path $data ('lan-'+[guid]::NewGuid().ToString('N')+'.tmp')
+ $config=@{address=$ip;networkPolicy=$policy;firewallRule=$newRule}
+ if($AddressCertificate){$config.tlsLayout='per-address'}
+ $created=$false
+ try{
+  $config | ConvertTo-Json -Compress | Set-Content -LiteralPath $pending -Encoding ascii
+  $alias=[System.Management.Automation.WildcardPattern]::Escape($binding.InterfaceAlias)
+  New-NetFirewallRule -Name $newRule -DisplayName 'Call Bridge local HTTPS' -Direction Inbound -Action Allow -Enabled True -Profile Private,Public -Protocol TCP -LocalPort 8765 -LocalAddress $ip -RemoteAddress LocalSubnet -InterfaceAlias $alias -Program $node -EdgeTraversalPolicy Block | Out-Null
+  $created=$true
+  if(Test-Path $flag){[IO.File]::Replace($pending,$flag,$pending+'.bak')}else{[IO.File]::Move($pending,$flag)}
+ }catch{
+  if($created){Remove-NetFirewallRule -Name $newRule -ErrorAction SilentlyContinue}
+  throw
+ }finally{Remove-Item -LiteralPath $pending,($pending+'.bak') -Force -ErrorAction SilentlyContinue}
+ $retired=@($rule,$legacyRule)
+ if($saved.firewallRule -match '^CallBridge\.Local\.HTTPS\.8765\.Adapter\.[0-9a-f]{32}$'){$retired+=$saved.firewallRule}
+ Remove-NetFirewallRule -Name $retired -ErrorAction SilentlyContinue
+}finally{$lock.Dispose()}

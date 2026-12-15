@@ -1,4 +1,4 @@
-﻿param([switch]$CheckStartup)
+﻿param([switch]$CheckStartup,[switch]$Automatic)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -25,19 +25,15 @@ function Add-Button($text,$x,$y,$w){
 }
 $title=Add-Label 'Защищённое подключение устройств' 24 20 500 32
 $title.Font=New-Object Drawing.Font('Segoe UI',16,[Drawing.FontStyle]::Bold)
-$null=Add-Label '1. Выберите локальный адрес компьютера. Профиль сети Windows менять не нужно.' 24 65 500 45
+$null=Add-Label 'Выберите сеть, в которой находятся компьютер и телефон.' 24 65 500 45
 $list=New-Object Windows.Forms.ComboBox
 $list.DropDownStyle='DropDownList';$list.SetBounds(24,111,340,32);$form.Controls.Add($list)
 $refresh=Add-Button 'Обновить' 380 107 145
-$null=Add-Label '2. Создайте индивидуальный сертификат сервера. Существующие сертификаты не заменяются.' 24 158 500 45
-$create=Add-Button 'Подготовить сертификат' 24 207 245
-$export=Add-Button 'Сохранить открытый CA' 280 207 245
-$null=Add-Label '3. Разрешите локальные соединения. Windows запросит подтверждение администратора. Затем перезапустите Call Bridge.' 24 256 500 55
-$enable=Add-Button 'Включить локальную сеть' 24 315 245
-$close=Add-Button 'Закрыть' 380 315 145
-$trust=Add-Button 'Доверять на этом ПК' 24 365 245
-$null=Add-Label 'Для браузера в текущей учётной записи Windows.' 280 363 245 45
-$status=Add-Label '' 24 425 500 68
+$enable=Add-Button 'Подключить устройства' 24 170 245
+$close=Add-Button 'Закрыть' 380 170 145
+$trust=Add-Button 'Доверять на этом ПК' 24 230 245
+$export=Add-Button 'Сохранить сертификат' 280 230 245
+$status=Add-Label '' 24 300 500 120
 function Refresh-Addresses {
  $list.Items.Clear()
  $bindings=@(& $settings -Action List)
@@ -53,30 +49,26 @@ function Refresh-Addresses {
 }
 function Update-State {
  $selected=$list.SelectedIndex -ge 0
- $hasCert=(Test-Path (Join-Path $data 'tls-cert.pem')) -or (Test-Path (Join-Path $data 'tls-key.pem'))
- $create.Enabled=$selected -and !$hasCert
- $export.Enabled=Test-Path -LiteralPath $ca
- $trust.Enabled=$selected -and $hasCert -and $export.Enabled
- $saved=$null
- if(Test-Path -LiteralPath $flag){
-  try{$saved=Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json}catch{}
+ $ip=[string]$list.SelectedItem
+ $saved=if(Test-Path $flag){Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json}
+ $script:directory=$data
+ if($selected -and ($saved.tlsLayout -eq 'per-address' -or ($saved -and $saved.address -ne $ip))){
+  $script:directory=Join-Path $data ('network-'+$ip)
  }
- $mismatch=$selected -and $saved -and $saved.address -ne [string]$list.SelectedItem
- $configured=$selected -and !$mismatch -and $saved.networkPolicy -eq 'local-adapter-v2'
- $enable.Enabled=$selected -and $hasCert -and !$configured -and (!$saved -or $saved.address -eq [string]$list.SelectedItem)
- $status.Text=if(!$list.Items.Count){'Локальный IPv4-адрес не найден. Проверьте подключение Windows.'}elseif(!$selected){'Выберите локальный адрес компьютера из списка.'}elseif($mismatch){"Сохранён адрес $($saved.address). Выберите его в списке. Если его нет, подключите компьютер к прежней сети или восстановите прежний адрес в настройках роутера, затем нажмите «Обновить»."}elseif($configured){'Сеть настроена. Проверьте HTTPS при подключении устройств.'}elseif($saved){'Можно обновить правило для сохранённого адреса без смены профиля сети.'}elseif($hasCert){'Сертификат найден. Проверьте адрес и включите сеть.'}else{'Выберите адрес и подготовьте сертификат.'}
+ $script:ca=Join-Path $script:directory 'callbridge-ca.cer'
+ $script:ready=$false
+ if($selected -and $saved.address -eq $ip -and $saved.networkPolicy -eq 'local-adapter-v2'){
+  & $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $directory $ip | Out-Null
+  $script:ready=$LASTEXITCODE -eq 0
+ }
+ $enable.Enabled=$selected -and !$ready
+ $trust.Enabled=$selected -and (Test-Path $ca)
+ $export.Enabled=$trust.Enabled
+ $status.Text=if($ready){'Локальная сеть подключена.'}elseif(!$selected){'Выберите адрес компьютера в локальной сети.'}else{'Call Bridge подготовит сертификат и настроит доступ с устройств в этой сети. Windows запросит подтверждение.'}
 }
 function Show-Error($message){[void][Windows.Forms.MessageBox]::Show($message,'Call Bridge','OK','Error')}
 $list.add_SelectedIndexChanged({Update-State})
 $refresh.add_Click({try{Refresh-Addresses}catch{Show-Error 'Не удалось получить список сетей.'}})
-$create.add_Click({
- try{
-  $create.Enabled=$false;$status.Text='Создание сертификата…';$form.Refresh()
-  $output=& $node (Join-Path $PSScriptRoot 'local-server\local-certificate.mjs') $data ([string]$list.SelectedItem) 2>&1
-  if($LASTEXITCODE -ne 0){throw 'Не удалось создать сертификат. Существующие файлы не изменены.'}
-  Update-State;$status.Text='Сертификат создан. '+($output -join ' ')
- }catch{Show-Error $_.Exception.Message;Update-State}
-})
 $export.add_Click({
  try{
   $dialog=New-Object Windows.Forms.SaveFileDialog
@@ -93,7 +85,7 @@ $trust.add_Click({
  $certificate=$null
  try{
   $ip=[string]$list.SelectedItem
-  $result=& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip '--trust-root' 2>&1
+  $result=& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $directory $ip '--trust-root' 2>&1
   if($LASTEXITCODE -ne 0){throw 'Сертификат мастера отсутствует или не соответствует адресу и сертификату шлюза.'}
   $root=($result -join [Environment]::NewLine) | ConvertFrom-Json
   $bytes=[Convert]::FromBase64String($root.certificate)
@@ -119,11 +111,21 @@ $trust.add_Click({
 $enable.add_Click({
  try{
   $ip=[string]$list.SelectedItem
-  $output=& $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $data $ip 2>&1
-  if($LASTEXITCODE -ne 0){throw 'Сертификат не соответствует выбранному адресу.'}
-  if([Windows.Forms.MessageBox]::Show("Разрешить подключение Call Bridge с устройств в локальной сети к $ip на выбранном адаптере? Доступ возможен в частном и общедоступном профилях Windows. Остановите шлюз перед продолжением.",'Подтверждение','YesNo','Question') -ne 'Yes'){return}
+  $enable.Enabled=$false
+  $status.Text='Подготавливаем подключение…';$form.Refresh()
+  & $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $directory $ip | Out-Null
+  if($LASTEXITCODE -ne 0){
+   $directory=Join-Path $data ('network-'+$ip)
+   if(!(Test-Path (Join-Path $directory 'tls-cert.pem'))){
+    & $node (Join-Path $PSScriptRoot 'local-server\local-certificate.mjs') $directory $ip | Out-Null
+    if($LASTEXITCODE -ne 0){throw 'Не удалось подготовить сертификат локальной сети.'}
+   }
+   & $node (Join-Path $PSScriptRoot 'local-server\check-network.mjs') $directory $ip | Out-Null
+   if($LASTEXITCODE -ne 0){throw 'Windows не подтвердила сертификат выбранной сети.'}
+  }
   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $arguments='-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -STA -File "{0}" -Action Enable -Address {1} -ExpectedSid {2} -Confirmed -ShowErrors' -f $settings,$ip,$sid
+  if($directory -ne $data){$arguments+=' -AddressCertificate'}
   try {
    $proc=Start-Process (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -ArgumentList $arguments -Wait -PassThru
   } catch {
@@ -133,14 +135,26 @@ $enable.add_Click({
   if($proc.ExitCode -eq 2){return}
   if($proc.ExitCode -ne 0){throw ('Windows завершила настройку с кодом '+$proc.ExitCode+'. Проверьте разрешение на запуск PowerShell и повторите попытку.')}
   if(!(Test-Path -LiteralPath $flag)){throw 'Настройка завершилась без сохранения параметров локальной сети.'}
-  $status.Text='Сеть настроена. Перезапустите Call Bridge и подтвердите доверие на устройствах.'
- }catch{Show-Error $_.Exception.Message}
+  try{
+   $signal=[Threading.EventWaitHandle]::OpenExisting('Local\CallBridge.Network.Ready')
+   try{[void]$signal.Set()}finally{$signal.Dispose()}
+  }catch [Threading.WaitHandleCannotBeOpenedException]{}
+  $trust.PerformClick()
+  $status.Text='Сеть подключена. Откройте локальную панель Call Bridge для подключения телефона.'
+
+ }catch{Show-Error $_.Exception.Message}finally{Update-State}
 })
 $close.add_Click({$form.Close()})
+$wizardLock=[Threading.Mutex]::new($false,'Local\CallBridge.Network.Wizard')
 try {
+ try{$ownsWizard=$wizardLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$ownsWizard=$true}
+ if(!$ownsWizard){return}
  Refresh-Addresses
  if($CheckStartup){Write-Output 'Call Bridge network wizard initialized'; return}
+ if($Automatic -and ($ready -or !$list.Items.Count)){return}
  [void]$form.ShowDialog()
 }finally{
+ if($ownsWizard){$wizardLock.ReleaseMutex()}
+ $wizardLock.Dispose()
  $form.Dispose()
 }
