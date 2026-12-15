@@ -42,6 +42,12 @@ function Refresh-Addresses {
  $list.Items.Clear()
  $bindings=@(& $settings -Action List)
  foreach($binding in $bindings){[void]$list.Items.Add($binding.IPAddress)}
+ if(Test-Path -LiteralPath $flag){
+  try{
+   $previous=(Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json).address
+   if($previous -and $list.Items.Contains($previous)){$list.SelectedItem=$previous}
+  }catch{}
+ }
  if($bindings.Count -eq 1){$list.SelectedIndex=0}
  Update-State
 }
@@ -55,9 +61,10 @@ function Update-State {
  if(Test-Path -LiteralPath $flag){
   try{$saved=Get-Content -Raw -LiteralPath $flag | ConvertFrom-Json}catch{}
  }
- $configured=$saved.networkPolicy -eq 'local-adapter-v2'
+ $mismatch=$selected -and $saved -and $saved.address -ne [string]$list.SelectedItem
+ $configured=$selected -and !$mismatch -and $saved.networkPolicy -eq 'local-adapter-v2'
  $enable.Enabled=$selected -and $hasCert -and !$configured -and (!$saved -or $saved.address -eq [string]$list.SelectedItem)
- $status.Text=if(!$list.Items.Count){'Локальный IPv4-адрес не найден. Проверьте подключение Windows.'}elseif($configured){'Сеть настроена. Проверьте HTTPS при подключении устройств.'}elseif($saved){'Можно обновить правило для сохранённого адреса без смены профиля сети.'}elseif($hasCert){'Сертификат найден. Проверьте адрес и включите сеть.'}else{'Выберите адрес и подготовьте сертификат.'}
+ $status.Text=if(!$list.Items.Count){'Локальный IPv4-адрес не найден. Проверьте подключение Windows.'}elseif(!$selected){'Выберите локальный адрес компьютера из списка.'}elseif($mismatch){"Сохранён адрес $($saved.address). Выберите его в списке. Если его нет, подключите компьютер к прежней сети или восстановите прежний адрес в настройках роутера, затем нажмите «Обновить»."}elseif($configured){'Сеть настроена. Проверьте HTTPS при подключении устройств.'}elseif($saved){'Можно обновить правило для сохранённого адреса без смены профиля сети.'}elseif($hasCert){'Сертификат найден. Проверьте адрес и включите сеть.'}else{'Выберите адрес и подготовьте сертификат.'}
 }
 function Show-Error($message){[void][Windows.Forms.MessageBox]::Show($message,'Call Bridge','OK','Error')}
 $list.add_SelectedIndexChanged({Update-State})

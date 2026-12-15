@@ -64,11 +64,11 @@ function renderDevices() {
     prompt('Одноразовый код, действует 5 минут', result.code);
    });
    code.disabled = disabled;
-   actions.append(code,
-    button('Переименовать', () => {
+   const rename = button('Переименовать', () => {
      const name = prompt('Название', device.name);
      if (name !== null) return update('rename', {name});
-    }),
+    });
+   actions.append(code,
     button(disabled ? 'Включить' : 'Отключить', () => update('toggle')),
     button('Сменить ключ', () => {
      if (confirm('Старый ключ перестанет работать.')) return update('rotate');
@@ -77,7 +77,7 @@ function renderDevices() {
      if (confirm('Удалить устройство?')) return update('delete');
     }));
    advanced.append(node('summary', 'Управление устройством'), actions);
-   card.append(name, connect, advanced);
+   card.append(name, connect, rename, advanced);
    root.append(card);
   }
  }

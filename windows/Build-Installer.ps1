@@ -34,7 +34,8 @@ try {
     $tray = Join-Path $stage 'CallBridgeTray.exe'
     $buildInfo = Join-Path $stage 'BuildInfo.cs'
     Set-Content -LiteralPath $buildInfo -Encoding ASCII -Value ('[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]')
-    & $compiler /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$tray" $source $buildInfo
+    $icon = Join-Path $PSScriptRoot 'CallBridge.ico'
+    & $compiler "/win32icon:$icon" /nologo /target:winexe /platform:x64 /utf8output /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$tray" $source $buildInfo
     $compileExit = $LASTEXITCODE
     Remove-Item -LiteralPath $buildInfo -Force
     if ($compileExit -ne 0) { throw 'Tray compilation failed.' }

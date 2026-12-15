@@ -73,7 +73,7 @@ internal static class CallBridgeTray
                 new ToolStripMenuItem("Выход", null, (s, e) => ExitThread())
             });
             icon = new NotifyIcon {
-                Icon = SystemIcons.Application, Text = "Call Bridge Server",
+                Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Text = "Call Bridge Server",
                 ContextMenuStrip = menu, Visible = true
             };
             icon.DoubleClick += (s, e) => RequestPanel();
