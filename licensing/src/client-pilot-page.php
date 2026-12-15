@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/SubscriptionAccess.php';
 require_once __DIR__.'/PilotPackages.php';
 
 $id=requireAccount();
@@ -10,7 +11,7 @@ if(!(new AuthSecurity($pdo))->state($id)['verified_at']){
  page('Подтвердите email','<h1>Подтвердите email</h1><p>Откройте ссылку из письма Call Bridge и введите код из этого письма.</p><p><a href="/resend-verification">Отправить письмо повторно</a></p>');
 }
 (new TrialService($pdo))->claim($id);
-$q=$pdo->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=?');
+$q=$pdo->prepare('SELECT seat_limit,valid_until FROM '.SubscriptionAccess::relation().' s WHERE account_id=?');
 $q->execute([$id]);
 $subscription=$q->fetch(PDO::FETCH_ASSOC);
 if(!$subscription||(int)$subscription['seat_limit']<1||(int)$subscription['valid_until']<=time()){

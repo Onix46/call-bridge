@@ -2,9 +2,11 @@
   #define StageDirectory "stage"
 #endif
 [Setup]
+SetupIconFile=CallBridge.ico
+UninstallDisplayIcon={app}\CallBridgeTray.exe
 AppId=CallBridge.Local
 AppName=Call Bridge Server
-AppVersion=0.60.0
+AppVersion=0.60.1
 AppMutex=Local\CallBridge.Tray.v1
 DefaultDirName={localappdata}\Programs\CallBridge
 DefaultGroupName=Call Bridge
@@ -12,7 +14,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
-OutputBaseFilename=CallBridge-Setup-0.60.0-x64
+OutputBaseFilename=CallBridge-Setup-0.60.1-x64
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayName=Call Bridge Server

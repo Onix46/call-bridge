@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/SubscriptionAccess.php';
 final class LeaseService {
  public function __construct(private PDO $db, private string $secretKey, private int $ttl = 3600) {
   if (strlen($secretKey)!==SODIUM_CRYPTO_SIGN_SECRETKEYBYTES || $ttl<60 || $ttl>86400) throw new InvalidArgumentException('Invalid signing configuration');
@@ -11,8 +12,8 @@ final class LeaseService {
   if (!$i) throw new DomainException('Invalid credentials');
   $this->db->beginTransaction();
   try {
-   $q=$this->db->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=? FOR UPDATE');
-   $q->execute([$i['account_id']]);$s=$q->fetch(PDO::FETCH_ASSOC);$now=time();
+   $raw=(new SubscriptionAccess($this->db))->get($i['account_id'],true);
+   $now=time();$s=$raw?SubscriptionAccess::effective($raw,$now):false;
    if (!$s || (int)$s['valid_until'] <= $now || (int)$s['seat_limit']<1) throw new DomainException('Subscription inactive');
    $q=$this->db->prepare('SELECT l.installation_id,l.seat_id FROM seat_leases l JOIN installations i ON i.id=l.installation_id WHERE i.account_id=? AND l.expires_at>? FOR UPDATE');
    $q->execute([$i['account_id'],$now]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);

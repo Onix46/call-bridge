@@ -10,6 +10,7 @@ session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Lax','pa
 session_start();
 require_once __DIR__.'/../src/AuthSecurity.php';
 require_once __DIR__.'/../src/TrialService.php';
+require_once __DIR__.'/../src/SubscriptionAccess.php';
 require_once __DIR__.'/../src/account-mail.php';
 require_once __DIR__.'/../src/onboarding-view.php';
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
@@ -20,7 +21,12 @@ function go(string $url):never {header('Location: '.$url,true,303);exit;}
 function csrf():string {return '<input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'">';}
 function requireAccount():string {if(!is_string($_SESSION['account']??null))go('/login');$s=(new AuthSecurity(db()))->state($_SESSION['account']);if((int)($s['session_version']??0)!==($_SESSION['session_version']??-1)){$_SESSION=[];go('/login');}return $_SESSION['account'];}
 require_once __DIR__.'/../src/site-documents.php';
-function page(string $title,string $content):never {
+function passwordField(string $label,string $autocomplete):string{
+ return '<label for="account-password">'.h($label).'</label><div class="password-field">'
+  .'<input id="account-password" name="password" type="password" minlength="6" maxlength="72" autocomplete="'.h($autocomplete).'" required>'
+  .'<button type="button" class="aux-btn" data-password-toggle aria-controls="account-password" hidden>Показать пароль</button></div>';
+}
+function page(string $title,string $content,bool $accountActions=false):never {
  $nav=isset($_SESSION['account'])?'<a href="/account">Личный кабинет</a>':'<a href="/login">Войти</a><a class="btn" href="/register">Регистрация</a>';
  if(getenv('CB_OWNER_ENABLED')==='1'&&is_string($_SESSION['account']??null)){
   try{
@@ -31,7 +37,7 @@ function page(string $title,string $content):never {
  }
  header('Content-Type: text/html; charset=utf-8');
  $home=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/';
- echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=41">'.(($home||str_contains($content,'id="onboarding"'))?'<script defer src="/site-motion.js?v=40"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Подписка</a>'.$nav.'</nav></header><main>'.$content.'</main><footer class="site-footer"><span>Call Bridge</span>'.siteDocumentLinks().'</footer></body></html>';exit;
+ echo '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.h($title).' — Call Bridge</title><link rel="stylesheet" href="/site.css?v=43">'.(($accountActions||$home||str_contains($content,'id="onboarding"'))?'<script defer src="/site-motion.js?v=42"></script>':'').'</head><body class="'.($home?'landing':'workspace').'"><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≋</span>Call<span>Bridge</span></a><nav><a href="/#features">Возможности</a><a href="/#how">Как работает</a><a href="/#pricing">Подписка</a>'.$nav.'</nav></header><main>'.$content.'</main><footer class="site-footer"><span>Call Bridge</span>'.siteDocumentLinks().'</footer></body></html>';exit;
 }
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $method=$_SERVER['REQUEST_METHOD'];
@@ -87,7 +93,7 @@ try{
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1><p>Обновите страницу.</p>');}
   if(in_array($path,['/register','/login'],true)){
    $email=strtolower(trim(is_string($_POST['email']??null)?$_POST['email']:''));$pass=is_string($_POST['password']??null)?$_POST['password']:'';
-   if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>254||strlen($pass)>72||strlen($pass)<12)throw new DomainException('Проверьте email и пароль (12–72 байта).');
+   if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>254||!AuthSecurity::passwordAllowed($pass))throw new DomainException('Проверьте email и пароль. В пароле должно быть не менее 6 символов.');
    $pdo=db();$security=new AuthSecurity($pdo);
    if(!$security->allow('auth-ip-'.$path,$_SERVER['REMOTE_ADDR']??'unknown',30,900)||!$security->allow('auth-email-'.$path,$email,8,900))throw new DomainException('Слишком много попыток. Повторите позднее.');
    if($path==='/register'){
@@ -108,7 +114,8 @@ try{
   if($path==='/account/code'){
    $id=requireAccount();$pdo=db();if(!(new AuthSecurity($pdo))->state($id)['verified_at'])throw new DomainException('Подтвердите email перед активацией.');$pdo->beginTransaction();
    try{
-    $q=$pdo->prepare('SELECT seat_limit,valid_until FROM subscriptions WHERE account_id=? FOR UPDATE');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);
+    $raw=(new SubscriptionAccess($pdo))->get($id,true);
+    $s=$raw?SubscriptionAccess::effective($raw,time()):false;
     if(!$s||(int)$s['seat_limit']<1||(int)$s['valid_until']<=time())throw new DomainException('Для активации необходима действующая подписка.');
     $q=$pdo->prepare('DELETE FROM activation_codes WHERE account_id=? AND used_at IS NULL');$q->execute([$id]);
     $code=bin2hex(random_bytes(32));$q=$pdo->prepare('INSERT INTO activation_codes(code_hash,account_id,expires_at) VALUES(?,?,?)');$q->execute([hash('sha256',$code),$id,time()+600]);$pdo->commit();
@@ -120,6 +127,12 @@ try{
 catch(Throwable $e){$error='Операция не выполнена. Проверьте данные или повторите позднее.';if($path==='/account/code')$path='/account';}
 $notice=$error!==''?'<p class="notice" role="alert">'.h($error).'</p>':'';
 if($path==='/'){
+ require_once __DIR__.'/../src/BillingService.php';
+ $price=0;
+ try{$price=(new BillingService(db()))->unitPrice();}catch(PDOException){}
+ $priceLabel=$price>0
+  ?number_format($price/100,$price%100===0?0:2,',',' ').' ₽ за рабочее место в месяц'
+  :'Стоимость доступна в личном кабинете';
  $cta=isset($_SESSION['account'])?'<a class="btn" href="/account">Личный кабинет</a>':(getenv('CB_OPEN_REGISTRATION')==='1'?'<a class="btn" href="/register">Создать аккаунт</a>':'<a class="btn" href="/login">Войти в кабинет</a>');
  page('Локальное рабочее пространство организации',<<<'HTML'
 <section class="hero"><div class="hero-copy"><p class="eyebrow"><span class="dot"></span> CALL BRIDGE / РАБОЧАЯ СРЕДА ДЛЯ БИЗНЕСА</p><h1>Вся работа компании.<br>В одном браузере.</h1><p class="lead">Звонки, клиенты, CRM, чаты, файлы и задачи — на вашем сервере.</p>
@@ -160,24 +173,27 @@ HTML
 <section class="feature-section telephony"><p class="eyebrow">03 / ВАША ТЕЛЕФОНИЯ</p><h2 class="section-title">Для бизнеса без смены телефонии</h2><div class="grid"><article><span class="feature-icon module-call" aria-hidden="true">01</span><h3>Обычные SIM-карты</h3><p>Не требуется переход на IP-телефонию.</p></article><article><span class="feature-icon module-client" aria-hidden="true">02</span><h3>Гибкое распределение</h3><p>Один телефон на несколько рабочих мест или несколько телефонов на одно.</p></article><article><span class="feature-icon module-chat" aria-hidden="true">03</span><h3>Локальные данные</h3><p>Рабочие данные хранятся на локальном шлюзе. Если вы подключили CRM, шлюз передаёт номер звонящего в выбранную систему для поиска клиента.</p></article></div></section>
 <section class="privacy-section"><p class="eyebrow">04 / ВАША ИНФРАСТРУКТУРА</p><h2 class="section-title">Ваш бизнес. Ваши данные.</h2><div class="privacy-points"><span>Локальный сервер</span><span>Без внешнего облака для рабочих данных</span><span>Телефоны без лицензионного лимита</span></div></section>
 <section id="how" class="feature-section"><p class="eyebrow">05 / ПОДКЛЮЧЕНИЕ</p><h2 class="section-title">Три компонента. Единая среда.</h2><div class="grid steps"><article><small>ШАГ 01</small><h3>Call Bridge Server</h3><p>Установите локальный шлюз на компьютер компании и настройте лицензию.</p></article><article><small>ШАГ 02</small><h3>Call Bridge Android</h3><p>Подключите Android по QR и разрешите определение звонков. Управление вызовами и уведомления MAX/VK включаются в приложении по желанию.</p></article><article><small>ШАГ 03</small><h3>Call Bridge Widget</h3><p>Подключите рабочие места и настройте, какие звонки видит каждый менеджер.</p></article></div></section>
-<section id="pricing" class="pricing-panel"><div><p class="eyebrow">06 / ПОДПИСКА</p><h2 class="section-title">Единая подписка</h2><p>Один аккаунт компании. Количество телефонов не ограничено лицензией. Все будущие функциональные обновления входят в единую подписку.</p></div><article><p>✓ Телефоны отдельно не тарифицируются</p><p>✓ Локальный сервер включён</p><p>✓ Без платных функциональных модулей</p><p><strong>299 ₽ за рабочее место в месяц</strong></p></article></section>
+<section id="pricing" class="pricing-panel"><div><p class="eyebrow">06 / ПОДПИСКА</p><h2 class="section-title">Единая подписка</h2><p>Один аккаунт компании. Количество телефонов не ограничено лицензией. Все будущие функциональные обновления входят в единую подписку.</p></div><article><p>✓ Телефоны отдельно не тарифицируются</p><p>✓ Локальный сервер включён</p><p>✓ Без платных функциональных модулей</p><p><strong>
+HTML
+ .h($priceLabel).<<<'HTML'
+</strong></p></article></section>
 <section class="faq feature-section"><p class="eyebrow">07 / ВОПРОСЫ</p><h2 class="section-title">Частые вопросы</h2><details><summary>Нужно ли менять номер телефона?</summary><p>Нет, Call Bridge рассчитан на обычные входящие SIM-звонки Android.</p></details><details><summary>Передаётся ли запись разговора?</summary><p>Звук и микрофон остаются на телефоне. Call Bridge не записывает разговор. Управление вызовом с компьютера доступно, если на Android включён соответствующий режим.</p></details><details><summary>Как увидеть уведомления MAX и VK?</summary><p>Разрешите Call Bridge доступ к уведомлениям на подключённом Android. Виджет покажет, где есть активные уведомления, и откроет веб-версию сервиса. Текст сообщений и имена отправителей на компьютер не передаются.</p></details><details><summary>Как подключить свою CRM?</summary><p>Доступные подключения указаны в локальной панели Call Bridge. Для других CRM требуется отдельная интеграция. Поиск клиентов по Excel доступен и без подключения CRM.</p></details><details><summary>Где хранится база клиентов?</summary><p>В вашей компании. Сайт управляет аккаунтом и лицензированием, а не содержимым клиентской базы.</p></details><details><summary>Можно ли уже скачать программу?</summary><p>Установщик Windows, приложение Android и виджет доступны с действующей подпиской. Войдите в личный кабинет и откройте «Начало работы».</p></details></section>
 HTML
  );
 }
 if(in_array($path,['/login','/register'],true)){
  $register=$path==='/register';$title=$register?'Регистрация':'Вход';
- page($title,'<section class="auth"><h1>'.$title.'</h1>'.$notice.'<form method="post" action="'.h($path).'">'.csrf().'<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Пароль<input name="password" type="password" autocomplete="'.($register?'new-password':'current-password').'" required minlength="12" maxlength="72"></label><button class="btn">'.$title.'</button></form><p>'.($register?'<a href="/login">Уже есть аккаунт? Войти</a>':'<a href="/register">Создать аккаунт</a> · <a href="/forgot-password">Забыли пароль?</a>').'</p></section>');
+ page($title,'<section class="auth"><h1>'.$title.'</h1>'.$notice.'<form method="post" action="'.h($path).'">'.csrf().'<label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>'.passwordField('Пароль',$register?'new-password':'current-password').'<button class="btn">'.$title.'</button></form><p>'.($register?'<a href="/login">Уже есть аккаунт? Войти</a>':'<a href="/register">Создать аккаунт</a> · <a href="/forgot-password">Забыли пароль?</a>').'</p></section>',true);
 }
 if($path==='/account'||($path==='/account/onboarding'&&$method==='GET')){
  $id=requireAccount();
- try{$pdo=db();$verified=(bool)(new AuthSecurity($pdo))->state($id)['verified_at'];if($verified&&$method==='GET'){(new TrialService($pdo))->claim($id);}$q=$pdo->prepare('SELECT a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id=a.id WHERE a.id=?');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);if(!$s){$_SESSION=[];go('/login');}
+ try{$pdo=db();$verified=(bool)(new AuthSecurity($pdo))->state($id)['verified_at'];if($verified&&$method==='GET'){(new TrialService($pdo))->claim($id);}$q=$pdo->prepare('SELECT a.email,s.seat_limit,s.valid_until FROM accounts a LEFT JOIN '.SubscriptionAccess::relation().' s ON s.account_id=a.id WHERE a.id=?');$q->execute([$id]);$s=$q->fetch(PDO::FETCH_ASSOC);if(!$s){$_SESSION=[];go('/login');}
  $limit=(int)$s['seat_limit'];$active=$limit>0&&(int)$s['valid_until']>time();
  $wizard=onboardingView((new Onboarding($pdo))->forAccount($id,time()),$verified,$active);
  if($path==='/account/onboarding'){header('Content-Type: text/html; charset=utf-8');echo $wizard;exit;}
  $q=$pdo->prepare('SELECT COUNT(*) FROM seat_leases l JOIN installations i ON i.id=l.installation_id WHERE i.account_id=? AND l.expires_at>?');$q->execute([$id,time()]);$used=(int)$q->fetchColumn();
  $codeHtml=$code===null?'':'<div class="notice"><strong>Код активации действует 10 минут</strong><input readonly value="'.h($code).'"><p>Скопируйте код сейчас. Повторно он не показывается.</p></div>';
- page('Личный кабинет','<h1>Личный кабинет</h1>'.($active&&$verified?'<p><a class="btn" href="/account/start">Загрузки и инструкции</a></p>':'').$wizard.'<p><a href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
+ page('Личный кабинет','<h1>Личный кабинет</h1>'.($active&&$verified?'<p><a class="btn" href="/account/start">Загрузки и инструкции</a></p>':'').$wizard.'<p><a class="aux-btn" href="/account/billing">Подписка и заказы</a></p><p>'.h($s['email']).'</p>'.$notice.'<div class="grid"><article><small>Подписка</small><h2>'.($active?'Активна':'Не активна').'</h2></article><article><small>Лицензировано рабочих мест</small><h2>'.($active?$limit:0).'</h2></article><article><small>Действующих разрешений</small><h2>'.$used.'</h2></article></div><section><h2>Активация локальной программы</h2><p>Действует до: '.($active?h(gmdate('d.m.Y H:i',(int)$s['valid_until']).' UTC'):'—').'</p>'.$codeHtml.($active&&$verified?'<form method="post" action="/account/code">'.csrf().'<button class="btn">Получить код активации</button></form>':'<p>Для активации необходимы подтверждённый email и действующая подписка.</p>').'</section><form method="post" action="/logout">'.csrf().'<button>Выйти</button></form>');
  }catch(Throwable $e){http_response_code(503);page('Ошибка','<h1>Кабинет временно недоступен</h1>');}
 }
 http_response_code(404);page('Не найдено','<h1>Страница не найдена</h1>');

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/SubscriptionAccess.php';
 
 final class Onboarding {
  public const FIELDS = ['workstation', 'widget', 'phone', 'route', 'test'];
@@ -17,7 +18,7 @@ final class Onboarding {
    $times[] = min($time, $now);
   }
   $q = $this->db->prepare('SELECT i.id FROM installations i
-   JOIN subscriptions s ON s.account_id=i.account_id
+   JOIN '.SubscriptionAccess::relation().' s ON s.account_id=i.account_id
    JOIN account_security a ON a.account_id=i.account_id
    WHERE i.token_hash=? AND a.verified_at IS NOT NULL AND s.seat_limit>0 AND s.valid_until>?');
   $q->execute([hash('sha256', $token), $now]);

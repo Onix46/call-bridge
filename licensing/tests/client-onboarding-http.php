@@ -128,7 +128,8 @@ function checkClientOnboardingHttp(PDO $db): void {
  $public = realpath(__DIR__.'/../public');
  $router = $directory.'/router.php';
  $mail = $directory.'/mail';
- file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; require '.var_export($public.'/index.php', true).';');
+ file_put_contents($router, '<?php $_SERVER["HTTPS"]="on"; if(is_file(__DIR__."/live-billing.json"))putenv("CB_BILLING_LIVE_ENABLED=1"); require '.var_export($public.'/index.php', true).';');
+ file_put_contents($directory.'/offer.txt','Тестовая оферта Call Bridge');
  $server = null;
  $pipes = [];
  $mfaKey = random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
@@ -141,7 +142,8 @@ function checkClientOnboardingHttp(PDO $db): void {
     'CB_OPEN_REGISTRATION'=>'1', 'CB_MAIL_ENABLED'=>'1', 'CB_MAIL_FROM'=>'pilot@example.invalid',
     'CB_PUBLIC_ORIGIN'=>'https://pilot.example.invalid', 'CB_DEVICE_ACTIVATION_ENABLED'=>'1',
     'CB_TRIAL_ENABLED'=>'1', 'CB_OWNER_ENABLED'=>'1', 'CB_PILOT_PACKAGES_DIR'=>$directory,
-    'CB_MFA_KEY'=>base64_encode($mfaKey),
+    'CB_MFA_KEY'=>base64_encode($mfaKey), 'CB_SITE_DOCUMENTS_DIR'=>$directory,
+    'CB_YOOKASSA_LIVE_CONFIG'=>$directory.'/live-billing.json',
    ]));
   if (!is_resource($server)) throw new RuntimeException('Could not launch the loopback test site');
   $ready = false;
@@ -204,13 +206,15 @@ function checkClientOnboardingHttp(PDO $db): void {
   check($status === 303 && $location === '/login', 'HTTP guest must sign in to download an installer');
   [, $registration] = $request('/register');
   $clientEmail = bin2hex(random_bytes(8)).'@example.invalid';
+  check(str_contains($registration,'minlength="6"')&&str_contains($registration,'data-password-toggle'),'HTTP registration shows a six-character minimum and a password visibility control');
   [$status,,$location] = $request('/register', [
-   'csrf'=>$csrf($registration), 'email'=>$clientEmail, 'password'=>'test-only-password-2030',
+   'csrf'=>$csrf($registration), 'email'=>$clientEmail, 'password'=>'тестAa',
   ]);
   check($status === 303 && $location === '/account', 'HTTP new client registers');
   check($request('/account/start?package=windows')[0] === 403, 'HTTP new client must verify email before downloading');
   $message = is_file($mail) ? file_get_contents($mail) : '';
-  check(preg_match('/Code: ([a-f0-9]{64})/', $message, $code) === 1,'HTTP captures verification email locally');
+  check(preg_match('/Код: ([a-f0-9]{64})/u', $message, $code) === 1,'HTTP captures verification email locally');
+  check(str_contains($message,'https://pilot.example.invalid/verify-email#verify='.$code[1])&&str_contains($message,'Чтобы подтвердить адрес электронной почты'),'HTTP verification email is in Russian and contains a link and the same manual code');
   [, $verification] = $request('/verify-email');
   check(str_contains($verification,'Запросить новый код'), 'HTTP verification offers a new code');
   [$invalidStatus,$invalid] = $request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>'invalid']);
@@ -219,7 +223,7 @@ function checkClientOnboardingHttp(PDO $db): void {
   [, $resend] = $request('/resend-verification');
   check(str_contains($resend,'Ввести код из письма'), 'HTTP resend links back to verification');
   check($request('/resend-verification', ['csrf'=>$csrf($resend), 'email'=>$clientEmail])[0] === 200, 'HTTP new code requested');
-  check(preg_match('/Code: ([a-f0-9]{64})/', file_get_contents($mail), $latest) === 1 && $code[1] !== $latest[1],
+  check(preg_match('/Код: ([a-f0-9]{64})/u', file_get_contents($mail), $latest) === 1 && $code[1] !== $latest[1],
    'HTTP resend issues a new verification code');
   check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$code[1]])[0] === 200, 'HTTP previous code is rejected');
   check($request('/account/start?package=windows')[0] === 403, 'HTTP invalid code leaves the account unverified');
@@ -228,6 +232,71 @@ function checkClientOnboardingHttp(PDO $db): void {
    'HTTP verification accepts a pasted label, capitals, and wrapped code');
   check($request('/verify-email', ['csrf'=>$csrf($verification), 'code'=>$latest[1]])[0] === 200, 'HTTP verification code cannot be reused');
   check($next('Установите Call Bridge Server'), 'HTTP verified client receives trial and starts onboarding');
+  $billingPath = '/account/billing';
+  $reviewAt = static function(array $form) use ($request,$billingPath):array{
+   [$status,,$location]=$request($billingPath,$form);
+   check($status===303&&preg_match('~^/account/billing\?review=[a-f0-9-]{36}$~D',$location)===1,'HTTP preview redirects to a reusable GET page');
+   $response=$request($location);
+   return [$response[0],$response[1],$location];
+  };
+  $q=$db->prepare('SELECT id FROM accounts WHERE email=?');
+  $q->execute([$clientEmail]);
+  $clientId=$q->fetchColumn();
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=1000 WHERE id=?')->execute([$clientId]);
+  [, $home] = $request('/');
+  [, $personalBilling] = $request($billingPath);
+  [, $customerAccount] = $request('/account');
+  check(str_contains($customerAccount,'class="aux-btn" href="/account/billing">Подписка и заказы')
+   && str_contains($personalBilling,'class="aux-btn" href="/account">Вернуться в кабинет'),
+   'HTTP billing and account navigation use visible action buttons');
+  check(str_contains($home,'299 ₽ за рабочее место в месяц')&&str_contains($personalBilling,'10,00 ₽ за 30 дней'),
+   'HTTP homepage shows the base price while the customer sees their own price');
+  check(str_contains($personalBilling,'Текущий пробный доступ')&&str_contains($personalBilling,'Следующий платный период')&&!str_contains($personalBilling,'Рассчитать доплату'),'HTTP trial and paid periods are separate');
+  [, $personalReview] = $reviewAt([
+   'csrf'=>$csrf($personalBilling),'billing_action'=>'review','seats'=>1,'periods'=>1,
+  ]);
+  check(str_contains($personalReview,'10,00 ₽'),'HTTP review calculates the customer price');
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=NULL WHERE id=?')->execute([$clientId]);
+  [, $billingPage] = $request($billingPath);
+  $reviewForm = ['csrf'=>$csrf($billingPage),'billing_action'=>'review','seats'=>2,'periods'=>1];
+  [$status,$firstReview] = $reviewAt($reviewForm);
+  check($status === 200 && str_contains($firstReview,'598,00 ₽') && !str_contains($firstReview,'Ожидает подтверждения'),
+   'HTTP billing shows the total before creating an order');
+  check(preg_match('/name="order_id" value="([^"]+)"/',$firstReview,$firstOrder) === 1,'HTTP first quote has a confirmation ID');
+  [, $secondReview] = $reviewAt(array_replace($reviewForm,['periods'=>2]));
+  check(str_contains($secondReview,'1 196,00 ₽') && preg_match('/name="order_id" value="([^"]+)"/',$secondReview,$secondOrder) === 1,
+   'HTTP different billing choice updates the total');
+  $createForm = ['csrf'=>$csrf($secondReview),'billing_action'=>'create','order_id'=>$firstOrder[1]];
+  [, $oldReview] = $request($billingPath,$createForm);
+  check(str_contains($oldReview,'Расчёт недоступен') && !str_contains($oldReview,'Ожидает подтверждения'),
+   'HTTP stale tab cannot confirm a different reviewed order');
+  $createForm['order_id'] = $secondOrder[1];
+  [$status,,$location] = $request($billingPath,$createForm);
+  check($status === 303 && $location === $billingPath,'HTTP submits the reviewed order');
+  [, $duplicate] = $request($billingPath,$createForm);
+  check(substr_count($duplicate,'Ожидает подтверждения') === 1 && str_contains($duplicate,'1 196,00 ₽'),
+   'HTTP repeated confirmation leaves one order at the reviewed price');
+  $liveConfig=$directory.'/live-billing.json';
+  file_put_contents($liveConfig,json_encode(['shop_id'=>'123456','secret_key'=>'live_synthetic_fixture',
+   'vat_code'=>7,'payment_subject'=>'intellectual_activity','payment_mode'=>'full_payment'],JSON_THROW_ON_ERROR));
+  chmod($liveConfig,0600);
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=1000 WHERE id=?')->execute([$clientId]);
+  [, $liveReview,$liveReviewUrl] = $reviewAt(array_replace($reviewForm,['seats'=>1]));
+  check(str_contains($liveReview,'href="/offer" target="_blank" rel="noopener noreferrer"')&&str_contains($liveReview,'10,00 ₽'),
+   'HTTP live offer opens in another tab without replacing the 10-ruble review');
+  check($request('/offer')[0]===200&&str_contains($request($liveReviewUrl)[1],'10,00 ₽')
+   &&str_contains($request($billingPath)[1],'Перейти к оплате'),'HTTP the review survives reading the offer and returning to billing');
+  check(str_contains($request($billingPath.'?edit=1')[1],'Рассчитать стоимость'),'HTTP customer can explicitly edit review parameters');
+  putenv('CB_BILLING_LIVE_ENABLED=1');
+  $billing=new BillingService($db);
+  $existing=$billing->create($clientId,id(),1,1,$billing->preview($clientId,1,1,'live'),'live');
+  putenv('CB_BILLING_LIVE_ENABLED=0');
+  [, $pendingBilling] = $request($billingPath);
+  check(str_contains($pendingBilling,'Продолжить оплату')&&str_contains($pendingBilling,'10,00 ₽')
+   &&str_contains($pendingBilling,'value="'.$existing['id'].'"')&&!str_contains($pendingBilling,'Рассчитать стоимость'),
+   'HTTP pending live order is prominently resumable without a second order');
+  unlink($liveConfig);
+  $db->prepare('UPDATE accounts SET monthly_price_override_kopecks=NULL WHERE id=?')->execute([$clientId]);
   [$status] = $request('/owner');
   check($status === 403, 'HTTP client has no owner access');
   checkPilotDownloadsHttp($request,$directory);
@@ -256,7 +325,7 @@ function checkClientOnboardingHttp(PDO $db): void {
    'HTTP account switch keeps the device request pending and returns to login');
   [, $login] = $request('/login');
   [$status,,$location] = $request('/login',[
-   'csrf'=>$csrf($login),'email'=>$clientEmail,'password'=>'test-only-password-2030',
+   'csrf'=>$csrf($login),'email'=>$clientEmail,'password'=>'тестAa',
   ]);
   check($status === 303 && $location === '/device?id='.$device,
    'HTTP sign-in to the intended account returns to the same device request');

@@ -1,4 +1,28 @@
 'use strict';
+
+const paymentDestination = document.querySelector('#payment-destination');
+if (paymentDestination) window.location.replace(paymentDestination.href);
+
+for (const toggle of document.querySelectorAll('[data-password-toggle]')) {
+ const password = document.getElementById(toggle.getAttribute('aria-controls'));
+ if (!password) continue;
+ toggle.hidden = false;
+ toggle.addEventListener('click', () => {
+  const reveal = password.type === 'password';
+  password.type = reveal ? 'text' : 'password';
+  toggle.textContent = reveal ? 'Скрыть пароль' : 'Показать пароль';
+ });
+}
+
+const verifyEmailForm = document.querySelector('#verify-email-form');
+const emailProof = verifyEmailForm ? /^#verify=([a-f0-9]{64})$/.exec(window.location.hash) : null;
+if (emailProof) {
+ window.history.replaceState(null, '', window.location.pathname + window.location.search);
+ verifyEmailForm.elements.namedItem('code').value = emailProof[1];
+ verifyEmailForm.requestSubmit();
+}
+
+
 (() => {
  const stage=document.querySelector('.signal-stage'),card=stage?.querySelector('.demo'),light=stage?.querySelector('.signal-follower');
  if(!stage||!card||!light)return;

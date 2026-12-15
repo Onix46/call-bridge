@@ -2,6 +2,9 @@
 declare(strict_types=1);
 final class AuthSecurity {
  public function __construct(private PDO $db){}
+ public static function passwordAllowed(string $password):bool{
+  return strlen($password)<=72&&!str_contains($password,"\0")&&preg_match('/\A.{6,}\z/us',$password)===1;
+ }
  public function allow(string $scope,string $identity,int $limit=10,int $seconds=900):bool{
   $key=hash('sha256',$scope."\0".$identity);$now=time();$this->db->beginTransaction();
   try{
@@ -28,7 +31,7 @@ final class AuthSecurity {
  }
  public function consume(string $code,string $purpose,?string $password=null):bool{
   if(!preg_match('/^[a-f0-9]{64}$/D',$code)||!in_array($purpose,['verify','reset'],true))return false;
-  if($purpose==='reset'&&($password===null||strlen($password)<12||strlen($password)>72))return false;
+  if($purpose==='reset'&&($password===null||!self::passwordAllowed($password)))return false;
   $hash=hash('sha256',$code);$this->db->beginTransaction();
   try{
    $q=$this->db->prepare('SELECT account_id FROM account_tokens WHERE token_hash=? AND purpose=?');$q->execute([$hash,$purpose]);$id=$q->fetchColumn();

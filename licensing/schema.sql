@@ -2,12 +2,15 @@ CREATE TABLE accounts (
  id CHAR(36) PRIMARY KEY,
  email VARCHAR(254) NOT NULL UNIQUE,
  password_hash VARCHAR(255) NOT NULL,
+ monthly_price_override_kopecks INT UNSIGNED NULL,
  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 CREATE TABLE subscriptions (
  account_id CHAR(36) PRIMARY KEY,
  seat_limit INT UNSIGNED NOT NULL,
  valid_until BIGINT UNSIGNED NOT NULL,
+ next_seats INT UNSIGNED NOT NULL DEFAULT 0,
+ next_until BIGINT UNSIGNED NOT NULL DEFAULT 0,
  FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 CREATE TABLE installations (
@@ -101,6 +104,8 @@ CREATE TABLE IF NOT EXISTS billing_orders (
  paid_at BIGINT UNSIGNED NULL,
  base_seats INT UNSIGNED NOT NULL,
  base_until BIGINT UNSIGNED NOT NULL,
+ base_next_seats INT UNSIGNED NOT NULL DEFAULT 0,
+ base_next_until BIGINT UNSIGNED NOT NULL DEFAULT 0,
  INDEX(account_id,created_at),
  FOREIGN KEY(account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
@@ -147,3 +152,11 @@ CREATE TABLE IF NOT EXISTS support_feedback (
  image MEDIUMBLOB NULL,
  INDEX(created_at, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS billing_yookassa (
+ order_id CHAR(36) PRIMARY KEY,
+ shop_id VARCHAR(20) NOT NULL,
+ request_json TEXT NOT NULL,
+ payment_id CHAR(36) NULL UNIQUE,
+ FOREIGN KEY(order_id) REFERENCES billing_orders(id)
+) ENGINE=InnoDB;
