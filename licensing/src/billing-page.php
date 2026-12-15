@@ -24,6 +24,9 @@ $payOrder=static function(string $orderId)use($checkout,$id):never{
  go('/account/billing');
 };
 $review=null;
+$stored=$_SESSION['billing_review']??null;
+$usableReview=($liveBilling||$testBilling)&&is_array($stored)&&($stored['account']??null)===$id
+ &&($stored['mode']??null)===$mode&&BillingService::reviewIsFresh($stored['quote']['quoted_at']??null,time());
 if($method==='POST'){
  if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);page('Ошибка','<h1>Сессия устарела</h1>');}
  try{
@@ -41,9 +44,9 @@ if($method==='POST'){
    if($seats===false||$periods===false)throw new DomainException('Проверьте параметры.');
    $review=['id'=>uuid(),'account'=>$id,'mode'=>$mode,'quote'=>$billing->preview($id,$seats,$periods,$mode)];
    $_SESSION['billing_review']=$review;
+   go('/account/billing?review='.$review['id']);
   }elseif($action==='create'){
-   $stored=$_SESSION['billing_review']??null;
-   if(!is_array($stored)||$stored['account']!==$id||($stored['mode']??null)!==$mode||$stored['id']!==($_POST['order_id']??null)){
+   if(!$usableReview||$stored['id']!==($_POST['order_id']??null)){
     throw new DomainException('Расчёт недоступен. Рассчитайте стоимость снова.');
    }
    $quote=$stored['quote'];
@@ -55,15 +58,25 @@ if($method==='POST'){
    throw new DomainException('Выберите действие с заказом.');
   }
  }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){$error='Не удалось завершить действие. Проверьте историю заказов или повторите позже.';}
-}elseif($method!=='GET'){http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
+}elseif($method==='GET'){
+ $reviewId=$_GET['review']??null;
+ if(!isset($_GET['edit'])&&$usableReview&&($reviewId===null||$reviewId===$stored['id']))$review=$stored;
+ elseif($reviewId!==null)$error='Расчёт недоступен. Рассчитайте стоимость снова.';
+}else{http_response_code(405);page('Ошибка','<h1>Метод не поддерживается</h1>');}
+header('Cache-Control: no-store');
 $unit=$billing->unitPrice($id);
 $now=time();
+$pending=$liveBilling?$billing->pendingOrder($id,'live',$now):false;
 $plan=$billing->plan($id,$now);
 $currentSeats=$plan['seat_limit'];
 $active=$currentSeats>0&&$plan['valid_until']>$now;
 $moscow=new DateTimeZone('Europe/Moscow');
 $date=static fn(int $at)=>(new DateTimeImmutable('@'.$at))->setTimezone($moscow)->format('d.m.Y в H:i').' МСК';
 $fmt=fn(int $n)=>number_format($n/100,2,',',' ').' ₽';
+$offerLink='<a class="aux-btn" href="/offer" target="_blank" rel="noopener noreferrer">Публичная оферта (новая вкладка)</a>';
+$payForm=static fn(string $orderId,string $label)=>'<form method="post" action="/account/billing">'.csrf()
+ .'<input type="hidden" name="order_id" value="'.h($orderId).'">'
+ .'<button name="billing_action" value="pay">'.h($label).'</button></form>';
 $html='<h1>Подписка и заказы</h1><p><a class="aux-btn" href="/account">Вернуться в кабинет</a></p>'.($liveBilling?'':($testBilling?'<p class="notice">Тестовый режим. Реальные платежи не принимаются. Один расчётный период — 30 дней.</p>':'<p class="notice">Онлайн-оплата пока недоступна.</p>'));
 if($error!=='')$html.='<p class="notice">'.h($error).'</p>';
 $html.='<section><h2>'.($plan['trial']?'Текущий пробный доступ':'Текущая подписка').'</h2>';
@@ -74,15 +87,20 @@ if($plan['next_until']>0){
   .'. С '.h($date($plan['valid_until'])).' до '.h($date($plan['next_until'])).'.</p>';
 }
 $html.='</section>';
-if($review!==null){
+if($pending){
+ $html.='<section><h2>Заказ ожидает оплаты</h2><p>К оплате <strong>'.h($fmt((int)$pending['amount_kopecks']))
+  .'</strong>. Срок заказа до '.h($date((int)$pending['expires_at'])).'.</p>'
+  .'<p>Перед оплатой ознакомьтесь с условиями.</p><p>'.$offerLink.'</p>'
+  .$payForm($pending['id'],'Продолжить оплату').'</section>';
+}elseif($review!==null){
  $quote=$review['quote'];
  $term=$quote['periods']===0
   ?'До '.$date($quote['current_until']).' (доплата только за новые места)'
   :($quote['periods']*30).' дней '.($quote['starts_at']>0?'с '.$date($quote['starts_at']):'после оплаты');
  $html.='<section><h2>Проверьте заказ</h2><dl><dt>Рабочих мест</dt><dd>'.(int)$quote['seats'].'</dd><dt>Период доступа</dt><dd>'.h($term).'</dd><dt>Итого</dt><dd><strong>'.h($fmt($quote['amount'])).'</strong></dd></dl>'
-  .($liveBilling?'<p>Оплата через ЮKassa. Перед оплатой ознакомьтесь с <a href="/offer">публичной офертой</a>.</p>':'')
+  .($liveBilling?'<p>Оплата через ЮKassa. Перед оплатой ознакомьтесь с условиями.</p><p>'.$offerLink.'</p>':'')
   .'<form method="post" action="/account/billing">'.csrf().'<input type="hidden" name="order_id" value="'.h($review['id']).'"><button name="billing_action" value="create">'.($liveBilling?'Перейти к оплате':'Создать тестовый заказ').'</button></form>'
-  .'<p><a class="aux-btn" href="/account/billing">Изменить параметры</a></p></section>';
+  .'<p><a class="aux-btn" href="/account/billing?edit=1">Изменить параметры</a></p></section>';
 }elseif(($liveBilling||$testBilling)&&$unit>0){
  $nextSeats=$plan['next_seats']?:($active&&!$plan['trial']?$currentSeats:1);
  $html.='<section><h2>'.($active?'Следующий платный период':'Оформить подписку').'</h2><p>Цена за место: '.h($fmt($unit)).' за 30 дней.</p>'
@@ -102,8 +120,8 @@ foreach($billing->history($id) as $o){
  $expires=(int)$o['expires_at']<=time();
  $status=match($o['status']){'paid'=>$o['mode']==='test'?'Подтверждён (тест)':'Оплачен','review'=>'Требует проверки','cancelled'=>'Отменён',default=>$expires?'Истёк':'Ожидает подтверждения'};
  $html.='<article><strong>'.h($fmt((int)$o['amount_kopecks'])).'</strong><p>'.(int)$o['seats'].' мест · '.((int)$o['periods']===0?'докупка':(int)$o['periods'].' периодов').' · '.h($status).'</p><small>'.h($o['id']).'</small>';
- if($o['mode']==='live'&&$o['status']==='pending'&&$checkout!==null){
-  $html.='<form method="post" action="/account/billing">'.csrf().'<input type="hidden" name="order_id" value="'.h($o['id']).'"><button name="billing_action" value="pay">'.($liveBilling&&!$expires?'Открыть оплату':'Проверить статус').'</button></form>';
+ if($o['mode']==='live'&&$o['status']==='pending'&&$checkout!==null&&($pending===false||$o['id']!==$pending['id'])){
+  $html.=$payForm($o['id'],$liveBilling&&!$expires?'Открыть оплату':'Проверить статус');
  }
  $html.='</article>';
 }

@@ -23,6 +23,14 @@ final class BillingService {
   if($mode==='test'){$this->testEnabled();return;}
   if($mode!=='live'||getenv('CB_BILLING_LIVE_ENABLED')!=='1')throw new DomainException('Онлайн-оплата пока недоступна.');
  }
+ public static function reviewIsFresh(mixed $reviewedAt,int $now):bool{
+  return is_int($reviewedAt)&&$reviewedAt<=$now&&$reviewedAt>$now-self::REVIEW_TTL;
+ }
+ public function pendingOrder(string $account,string $mode,int $now):array|false{
+  $q=$this->db->prepare("SELECT id,amount_kopecks,expires_at FROM billing_orders WHERE account_id=? AND mode=? AND status='pending' AND expires_at>? ORDER BY created_at DESC,id DESC LIMIT 1");
+  $q->execute([$account,$mode,$now]);
+  return $q->fetch(PDO::FETCH_ASSOC);
+ }
  public function preview(string $account,int $seats,int $periods,string $mode='test'):array{
   $this->modeEnabled($mode);
   $subscription=$this->subscription($account,false);
@@ -35,12 +43,12 @@ final class BillingService {
   try{
    $subscription=$this->subscription($account,true);
    $now=time();
-   $q=$this->db->prepare("SELECT id FROM billing_orders WHERE account_id=? AND mode=? AND status='pending' AND expires_at>? LIMIT 1");$q->execute([$account,$mode,$now]);if($q->fetchColumn())throw new DomainException('Уже имеется действующий неоплаченный заказ.');
+   if($this->pendingOrder($account,$mode,$now))throw new DomainException('Сначала завершите оплату уже созданного заказа или дождитесь окончания его срока.');
    $unit=$this->unitPrice($account,true);
    $quote=$this->orderQuote($subscription,$seats,$periods,$unit,$now);
    if($reviewedQuote!==null){
     $reviewedAt=$reviewedQuote['quoted_at']??0;
-    if(!is_int($reviewedAt)||$reviewedAt>$now||$reviewedAt<=$now-self::REVIEW_TTL
+    if(!self::reviewIsFresh($reviewedAt,$now)
        ||$reviewedQuote!==$this->orderQuote($subscription,$seats,$periods,$unit,$reviewedAt)
        ||$reviewedQuote['active']!==$quote['active']||$reviewedQuote['starts_at']!==$quote['starts_at']){
      throw new DomainException('Условия заказа изменились или расчёт устарел. Рассчитайте стоимость снова.');
