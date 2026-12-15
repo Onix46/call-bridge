@@ -76,7 +76,7 @@ public class Delivery extends Worker {
    event.put("phone", phone);
    event.put("name", name);
    event.put("time", time);
-   connection = GatewayTls.open(base,"/call",prefs.getString("gatewayCa",""));
+   connection = GatewayTls.open(base,"/call",prefs.getString("gatewayFingerprint",""));
    connection.setInstanceFollowRedirects(false);
    connection.setConnectTimeout(4000);
    connection.setReadTimeout(4000);

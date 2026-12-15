@@ -44,7 +44,7 @@ public class PhonePresence extends Worker {
   if (!base.startsWith("https://") || !token.matches("[a-f0-9]{64}")) return Result.success();
   HttpURLConnection connection = null;
   try {
-   connection = GatewayTls.open(base,"/phone-presence",preferences.getString("gatewayCa",""));
+   connection = GatewayTls.open(base,"/phone-presence",preferences.getString("gatewayFingerprint",""));
    connection.setInstanceFollowRedirects(false);
    connection.setConnectTimeout(4000);
    connection.setReadTimeout(4000);

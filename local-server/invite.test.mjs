@@ -5,9 +5,10 @@ test('reject insecure or ambiguous addresses and invalid codes',()=>{for(const a
 
 test('workstation invite is role specific',()=>assert.deepEqual(JSON.parse(workstationInvite('https://192.168.1.8:8765',code)),{v:1,kind:'workstations',address:'https://192.168.1.8:8765',code}));
 
-test('phone QR includes the DER public CA supplied by the active gateway',()=>{
- const raw=Buffer.from([48,3,2,1,1]);
- const invite=JSON.parse(phoneInvite('https://192.168.1.8:8765',code,{raw}));
- assert.deepEqual(Buffer.from(invite.ca,'base64'),raw);
+test('phone QR binds the invitation to the active gateway certificate',()=>{
+ const fingerprint='af'.repeat(32);
+ const invite=JSON.parse(phoneInvite('https://192.168.1.8:8765',code,fingerprint));
+ assert.equal(invite.sha256,fingerprint);
  assert.equal(invite.code,code);
+ assert.throws(()=>phoneInvite('https://192.168.1.8:8765',code,'invalid'));
 });

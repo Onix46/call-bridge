@@ -92,7 +92,7 @@ export function startAdmin(getConfig,applyConfig,clients,crm,pairing,license,pub
  const s=license.setup();if(!s.secure||s.localOnly)throw Error('Сначала настройте защищенную сеть');
  if(!s.addresses.includes(action.address))throw Error('Выберите локальный адрес шлюза');
  const device=getConfig().phones.find(d=>d.id===action.id);const {code}=pairing.issue('phones',device);
- const qr=await QRCode.toDataURL(phoneInvite(action.address,code,license.trustCertificate?.()),{width:620,margin:4,errorCorrectionLevel:'M'});
+ const qr=await QRCode.toDataURL(phoneInvite(action.address,code,s.tls.fingerprint.replace(/:/g,'').toLowerCase()),{width:620,margin:4,errorCorrectionLevel:'M'});
  return send(200,{qr,expiresIn:300});
  }
  if(req.url==='/pair-code'){
