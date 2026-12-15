@@ -71,3 +71,5 @@ dialog textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
 @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
 
 .connection-status{display:inline-block;margin-left:.4em;font-size:.85em;color:#485365}.connection-status.connected{font-weight:600;color:#166534}
+
+#qrImage{max-width:100%;height:auto;image-rendering:pixelated}

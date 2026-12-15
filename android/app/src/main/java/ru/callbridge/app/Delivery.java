@@ -76,7 +76,7 @@ public class Delivery extends Worker {
    event.put("phone", phone);
    event.put("name", name);
    event.put("time", time);
-   connection = (HttpURLConnection) new URL(base + "/call").openConnection();
+   connection = GatewayTls.open(base,"/call",prefs.getString("gatewayCa",""));
    connection.setInstanceFollowRedirects(false);
    connection.setConnectTimeout(4000);
    connection.setReadTimeout(4000);

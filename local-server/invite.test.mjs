@@ -4,3 +4,10 @@ test('invite contains only HTTPS address and disposable phone code',()=>assert.d
 test('reject insecure or ambiguous addresses and invalid codes',()=>{for(const a of ['http://192.168.1.8','https://user:pass@example.org','https://example.org/path','https://example.org/?x=1','https://example.org/#x'])assert.throws(()=>phoneInvite(a,code));assert.throws(()=>phoneInvite('https://example.org','bad'));});
 
 test('workstation invite is role specific',()=>assert.deepEqual(JSON.parse(workstationInvite('https://192.168.1.8:8765',code)),{v:1,kind:'workstations',address:'https://192.168.1.8:8765',code}));
+
+test('phone QR includes the DER public CA supplied by the active gateway',()=>{
+ const raw=Buffer.from([48,3,2,1,1]);
+ const invite=JSON.parse(phoneInvite('https://192.168.1.8:8765',code,{raw}));
+ assert.deepEqual(Buffer.from(invite.ca,'base64'),raw);
+ assert.equal(invite.code,code);
+});
