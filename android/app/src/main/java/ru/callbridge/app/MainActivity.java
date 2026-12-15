@@ -44,11 +44,11 @@ public class MainActivity extends Activity {
  private void setBusy(boolean b){busy=b;for(Button x:new Button[]{scan,connect,find,check,disconnect})if(x!=null)x.setEnabled(!b);}
  private void refresh(){
   boolean p=paired();setup.setVisibility(p?View.GONE:View.VISIBLE);working.setVisibility(p?View.VISIBLE:View.GONE);
-  RoleManager r=getSystemService(RoleManager.class);
-  boolean granted=r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
-  boolean available=r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING);
-  roleStatus.setText(granted?"Определение звонков: Call Bridge выбран":
-   available?"Определение звонков: выберите Call Bridge":"Эта версия Android не предлагает выбор определителя звонков.");
+  boolean pie=android.os.Build.VERSION.SDK_INT==28;
+  boolean granted=pie?PieCallReceiver.permitted(this):ScreeningRole.granted(this);
+  boolean available=pie||ScreeningRole.available(this);
+  roleStatus.setText(granted?"Определение звонков включено":available?"Требуется разрешение на определение звонков":"Определение звонков недоступно.");
+  roleGuide.setText(pie?"Разрешите доступ к телефону и журналу вызовов. Это нужно Android 9, чтобы передать номер текущего звонка. Call Bridge не читает историю звонков.":CALL_SCREENING_GUIDE);
   roleGuide.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
   callScreeningButton.setVisibility(available&&!granted?View.VISIBLE:View.GONE);
   incomingStatus.setText(IncomingCallStatus.summary(this));
@@ -86,16 +86,40 @@ public class MainActivity extends Activity {
  }
  private void requestCallScreening(){
   pendingCallScreening=false;
-  RoleManager roles=getSystemService(RoleManager.class);
-  if(roles==null||!roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)
-    ||roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)){
-   refresh();
+  if(android.os.Build.VERSION.SDK_INT==28){
+   if(PieCallReceiver.permitted(this)){refresh();return;}
+   if(prefs.getBoolean("askedPiePermissions",false)){
+    for(String permission:PieCallReceiver.permissions()){
+     if(checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED&&!shouldShowRequestPermissionRationale(permission)){
+      new AlertDialog.Builder(this).setMessage("Для показа номера разрешите доступ к телефону и журналу вызовов в настройках приложения.")
+       .setPositiveButton("Открыть настройки",(dialog,which)->startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
+       .setNegativeButton("Позже",null).show();
+      return;
+     }
+    }
+   }
+   requestPermissions(PieCallReceiver.permissions(),3);
    return;
   }
+  if(!ScreeningRole.available(this)||ScreeningRole.granted(this)){refresh();return;}
   try{
-   startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING),REQUEST_CALL_SCREENING);
+   startActivityForResult(ScreeningRole.request(this),REQUEST_CALL_SCREENING);
   }catch(ActivityNotFoundException e){
    message("Откройте настройки Android: Приложения по умолчанию → Определитель номера и спам. Выберите Call Bridge.");
+  }
+ }
+ @android.annotation.TargetApi(29)
+ private static class ScreeningRole {
+  static boolean granted(Context c){
+   RoleManager r=c.getSystemService(RoleManager.class);
+   return r!=null&&r.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+  }
+  static boolean available(Context c){
+   RoleManager r=c.getSystemService(RoleManager.class);
+   return r!=null&&r.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING);
+  }
+  static Intent request(Context c){
+   return c.getSystemService(RoleManager.class).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING);
   }
  }
  private void scanQr(){
@@ -105,8 +129,7 @@ public class MainActivity extends Activity {
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);refresh();
   if(request==REQUEST_CALL_SCREENING){
-   RoleManager roles=getSystemService(RoleManager.class);
-   boolean granted=roles!=null&&roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+   boolean granted=android.os.Build.VERSION.SDK_INT>=29&&ScreeningRole.granted(this);
    message(granted?"Call Bridge выбран для определения входящих звонков.":
     "Call Bridge пока не выбран. Нажмите «Разрешить определение звонков» и выберите Call Bridge в списке Android.");
    return;
@@ -152,7 +175,7 @@ public class MainActivity extends Activity {
    });
   }).start();
  }
- @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);refresh();}
+ @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==3&&g.length>0)prefs.edit().putBoolean("askedPiePermissions",true).apply();refresh();}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);prefs=getSharedPreferences("settings",0);getWindow().setStatusBarColor(Color.rgb(245,247,251));getWindow().setNavigationBarColor(Color.rgb(245,247,251));getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(22),dp(28),dp(22),dp(22));root.setBackgroundColor(Color.rgb(245,247,251));scroll.addView(root);setContentView(scroll);

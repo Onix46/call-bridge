@@ -17,11 +17,11 @@ public class Delivery extends Worker {
   enqueue(context, phone, false);
  }
 
- public static void enqueueIncoming(Context context, String phone) {
-  enqueue(context, phone, true);
+ public static Operation enqueueIncoming(Context context, String phone) {
+  return enqueue(context, phone, true);
  }
 
- private static void enqueue(Context context, String phone, boolean incoming) {
+ private static Operation enqueue(Context context, String phone, boolean incoming) {
   String id = UUID.randomUUID().toString();
   long time = System.currentTimeMillis();
   if (incoming) IncomingCallStatus.received(context, id, time);
@@ -32,7 +32,7 @@ public class Delivery extends Worker {
    builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
   }
   try {
-   WorkManager.getInstance(context).enqueue(builder.build());
+   return WorkManager.getInstance(context).enqueue(builder.build());
   } catch (RuntimeException error) {
    if (incoming) IncomingCallStatus.update(context, id, IncomingCallStatus.Stage.QUEUE_FAILED);
    throw error;

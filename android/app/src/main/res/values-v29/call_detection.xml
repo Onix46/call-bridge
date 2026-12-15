@@ -1,0 +1,4 @@
+<resources>
+ <bool name="legacy_call_receiver">false</bool>
+ <bool name="screen_calls">true</bool>
+</resources>
