@@ -50,6 +50,18 @@ export async function checkWidgetUpdate(browser,installed,{request=fetch}={}){
  return isNewer(version,installed)?{state:'pilot-update',version}:{state:'pilot-latest'};
 }
 
+function validPosition(position){
+ return Number.isInteger(position?.left)&&Number.isInteger(position?.top);
+}
+
+export async function rememberCallWindowPosition(browser,window){
+ if(window.state!=='normal'||!Number.isInteger(window.id)||!validPosition(window))return;
+ const {callWindowId}=await browser.storage.session.get('callWindowId');
+ if(window.id===callWindowId){
+  await browser.storage.local.set({callWindowPosition:{left:window.left,top:window.top}});
+ }
+}
+
 export async function showCallWindow(browser,{focusExisting=false}={}){
  const {callWindowId}=await browser.storage.session.get('callWindowId');
  if(Number.isInteger(callWindowId)){
@@ -62,12 +74,18 @@ export async function showCallWindow(browser,{focusExisting=false}={}){
    return;
   }
  }
- const {callDisplay}=await browser.storage.local.get('callDisplay');
+ const {callDisplay,callWindowPosition}=await browser.storage.local.get(['callDisplay','callWindowPosition']);
  const mode=callDisplay?.mode==='full'?'full':'mini';
- const created=await browser.windows.create({
+ const options={
   url:browser.runtime.getURL(mode==='mini'?'popup.html#call-window-mini':'popup.html#call-window'),
   type:'popup',...callWindowSize(mode),focused:true
- });
+ };
+ let created;
+ if(validPosition(callWindowPosition)){
+  try{created=await browser.windows.create({...options,left:callWindowPosition.left,top:callWindowPosition.top});}
+  catch{ /* A disconnected monitor can make saved bounds unavailable. */ }
+ }
+ if(!created)created=await browser.windows.create(options);
  if(!Number.isInteger(created?.id))throw Error('Call window not created');
  await browser.storage.session.set({callWindowId:created.id});
 }

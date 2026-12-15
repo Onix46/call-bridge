@@ -50,7 +50,7 @@ test('the widget saves test calls before acknowledgement and restores unread sta
   alarms:{create(){},onAlarm:listener},
   action:{setBadgeText:async()=>{}},
   notifications:{onClicked:listener},
-  windows:{create:async()=>({id:1}),get:async()=>({id:1,state:'normal'})}
+  windows:{onBoundsChanged:{addListener(){}},create:async()=>({id:1}),get:async()=>({id:1,state:'normal'})}
  };
  t.after(async()=>{
   socket?.close();

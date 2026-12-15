@@ -1,6 +1,9 @@
-import {appendCall,connectionProblem,showCallWindow} from './widget.mjs';
+import {appendCall,connectionProblem,rememberCallWindowPosition,showCallWindow} from './widget.mjs';
 import {reconcileUnread,markPeerRead} from './chat-read.mjs';
 let socket,connecting=false,epoch=0,queue=Promise.resolve(),authenticatedSocket=null;
+chrome.windows.onBoundsChanged.addListener(window=>{
+ void rememberCallWindowPosition(chrome,window).catch(()=>{});
+});
 const pendingChat=new Map();
 function sendReceipts(ws,ids,read){
  if(!ids.length||ws!==socket||ws!==authenticatedSocket||ws?.readyState!==1)return;

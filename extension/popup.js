@@ -1,4 +1,4 @@
-import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads,callWindowSize,callFieldOptions,fieldVisible,displayedCallFields} from './widget.mjs';
+import {parseGateway,parseInvite,probeGateway,connectionScreen,checkWidgetUpdate,pilotWidgetDownloads,rememberCallWindowPosition,callWindowSize,callFieldOptions,fieldVisible,displayedCallFields} from './widget.mjs';
 const el=id=>document.getElementById(id),msg=s=>el('message').textContent=s;
 let editing=false,busy=false;
 let windowMode=location.hash==='#call-window-mini'?'mini':'full';
@@ -35,6 +35,7 @@ if(callWindow){
  el('hideCallWindow').onclick=async()=>{
   try{
    const current=await chrome.windows.getCurrent();
+   await rememberCallWindowPosition(chrome,current).catch(()=>{});
    await chrome.windows.remove(current.id);
   }catch{window.close();}
  };

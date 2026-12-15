@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {showCallWindow,displayedCallFields,callFieldOptions} from './widget.mjs';
+import {rememberCallWindowPosition,showCallWindow,displayedCallFields,callFieldOptions} from './widget.mjs';
 
 function browserFixture(callDisplay){
  const session={};
+ const local={callDisplay};
  const windows=new Map();
  const created=[],updates=[];
  const browser={
   runtime:{getURL:path=>'chrome-extension://callbridge/'+path},
-  storage:{local:{get:async()=>({callDisplay})},session:{get:async()=>session,set:async change=>Object.assign(session,change)}},
+  storage:{local:{get:async()=>local,set:async change=>Object.assign(local,change)},session:{get:async()=>session,set:async change=>Object.assign(session,change)}},
   windows:{
    async get(id){if(!windows.has(id))throw Error('Window closed');return windows.get(id);},
    async create(options){created.push(options);const id=created.length;windows.set(id,{state:'normal'});return {id};},
@@ -69,4 +70,17 @@ test('compact and expanded modes independently choose local Excel fields and kee
 test('expanded calls from an older gateway keep labeled legacy fields',()=>{
  const {clients}=displayedCallFields({clients:[{name:'Клиент',crmId:'00129',company:'',manager:'  '}]},null,'full');
  assert.deepEqual(clients[0].map(({label,value})=>[label,value]),[['Имя','Клиент'],['ID в CRM','00129']]);
+});
+
+test('closing a moved call window restores its last normal position on the next call',async()=>{
+ const {browser,session,windows,created}=browserFixture();
+ await showCallWindow(browser);
+ await rememberCallWindowPosition(browser,{id:1,state:'normal',left:-400,top:680});
+ await rememberCallWindowPosition(browser,{id:1,state:'minimized',left:0,top:0});
+ await rememberCallWindowPosition(browser,{id:7,state:'normal',left:22,top:33});
+ windows.delete(1);
+ delete session.callWindowId;
+ await showCallWindow(browser);
+ assert.equal(created[1].left,-400);
+ assert.equal(created[1].top,680);
 });
